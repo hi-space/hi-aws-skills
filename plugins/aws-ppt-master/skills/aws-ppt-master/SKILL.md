@@ -12,7 +12,7 @@ description: >
   AWS 기술 발표, or mentions aws-ppt-master or ppt-master.
 license: MIT
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
   base: "ppt-master 7.0.0 at commit 956771fd (https://github.com/hugohe3/ppt-master, MIT, Hugo He)"
   source: "https://github.com/hi-space/hi-aws-skills"
 ---

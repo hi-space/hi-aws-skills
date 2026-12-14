@@ -302,13 +302,10 @@ tech idiom the deck was drafted in.
 | Bad (번역투) | Good | Why it fails |
 |---|---|---|
 | `서버리스 여정을 시작하세요` | `작은 서비스 하나부터 옮겨 보세요` | "start your journey" 직역. 아무도 여정이라고 말하지 않습니다. |
-| `운영 오버헤드 제거` | `운영 부담을 덜었습니다` | 음차. 개념을 쓰세요. |
 | `조직 역량 내재화` | `팀이 직접 운영할 수 있습니다` | 관공서식 한자 조어. |
 | `노브(knob) 총정리` | `튜닝 포인트 총정리`, `조정 항목` | 영어권 은어. 한국 청중에게 뜻이 없습니다. |
 | `데이터 상주 요건` | `국내에 데이터를 둬야 하는 요건` | 컴플라이언스 용어의 사전식 직역. |
 | `세 가지 축이 전부입니다` | `세 가지만 기억하시면 됩니다` | 문법은 맞지만 아무도 그렇게 말하지 않습니다. |
-| `Pay-per-use 모델` | `쓴 만큼만 과금` | 한국어 슬라이드에 라틴 문자 상품 용어. |
-| `TCO 최적화` | `총 소유 비용 절감`, 또는 그 금액 | 규정 용어의 계산기식 번역. |
 | `~에 대한` 반복, `~를 통해` | 동사로 바꿉니다 | 한국어는 동사에 의미가 실립니다. 영어의 명사 습관을 옮기면 관공서 문체가 됩니다. |
 | slide A `재순위화`, slide B `리랭킹` | 하나만 골라 덱 전체에 고정 | 용어가 바뀌면 청중은 개념이 바뀐 줄 읽습니다. 차용어와 번역어 쌍(리랭킹/재순위, 청킹/분할, 임베딩/벡터화)마다 찾기 한 번 돌리세요. |
 | `~에 있어`, `~함에 있어` | `~에서`, `~할 때` | "in terms of" 직역. |
@@ -409,6 +406,11 @@ The rules:
   official name. The first mention of an AWS service uses the full name
   (`Amazon Simple Storage Service (Amazon S3)` or `Amazon S3`), not a
   description of what it does.
+- **Technical terms as the source and the field use them.** An established
+  loanword or abbreviation stays: `오버헤드`, `파인튜닝`, `블렌드`, `TCO`,
+  `Pay-per-use`. Do not coin a Korean substitute (`Blend` to `혼합`,
+  `fine-tuning` to `미세 조정`); the audience searches for and says the
+  original term.
 - **One term per concept.** If the source calls it `세션`, the deck does not
   alternate `세션`, `대화`, `연결`. A reader takes a new word for a new thing.
 - **Same strength.** Planned stays planned, piloted stays piloted, `may` stays
@@ -559,8 +561,7 @@ Fix, in priority order:
    Also banned: a middot (·) or bullet (•) used as a separator between phrases
    ("자동화 · 관측 · 회수"). Use a real list item, a comma, or a period. A
    leading list bullet is fine.
-5. Korean 번역투: 여정 / 오버헤드 / 내재화 / 노브 / 상주, Latin-script product
-   and pricing terms on a Korean slide (Pay-per-use, TCO), noun piles and
+5. Korean 번역투: 여정 / 내재화 / 노브 / 상주, noun piles and
    stacked ~에 대한 / ~를 통해 where a verb is natural, ~에 있어, ~를 가능하게
    합니다, ~라고 볼 수 있습니다, ~에 관한 것입니다, sentences opening with
    이는/이것은. Default 존댓말. One rendering per concept deck wide.

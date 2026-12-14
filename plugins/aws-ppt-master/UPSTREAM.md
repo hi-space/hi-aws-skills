@@ -46,3 +46,4 @@ Fork-only, re-apply after any upstream rebase:
 - `references/copy-voice.md` Rule 1b: a title, subtitle, section label, or card label ends in a noun or a number and still states the conclusion. Rule 4e: the source's figures, names, strength, and scope are kept as written, no paraphrase. Both are in the copy pass brief.
 - `references/modes/pyramid.md`: one fork note under "Assertion titles" pointing to Rule 1b.
 - `scripts/pptx_qa_check.py`: two copy warnings, "title written as a full sentence" and "approximated figure". Tests in `scripts/tests/test_pptx_qa_copy.py` (`TitleFormTests`, `ApproximationTests`).
+- 2.0.1: `references/copy-voice.md` no longer tells the writer to replace established loanwords and abbreviations (`오버헤드`, `Pay-per-use`, `TCO`) with a Korean gloss; Rule 4e keeps technical terms as the source and the field use them.

@@ -15,7 +15,7 @@ class PluginIdentityTests(unittest.TestCase):
     def test_skill_frontmatter(self) -> None:
         head = SKILL_DIR.joinpath("SKILL.md").read_text(encoding="utf-8").split("\n---\n", 1)[0]
         self.assertIn("name: aws-ppt-master", head)
-        self.assertIn('version: "2.0.0"', head)
+        self.assertIn('version: "2.0.1"', head)
         self.assertNotIn("sponsors", head)
         self.assertNotIn("video", head)
 
@@ -32,7 +32,7 @@ class PluginIdentityTests(unittest.TestCase):
     def test_manifests(self) -> None:
         plugin = json.loads((PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text())
         self.assertEqual(plugin["name"], "aws-ppt-master")
-        self.assertEqual(plugin["version"], "2.0.0")
+        self.assertEqual(plugin["version"], "2.0.1")
         market = json.loads((REPO_DIR / ".claude-plugin" / "marketplace.json").read_text())
         names = [p["name"] for p in market["plugins"]]
         self.assertIn("aws-ppt-master", names)
