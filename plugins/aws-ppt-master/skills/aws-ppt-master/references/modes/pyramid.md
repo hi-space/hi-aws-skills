@@ -25,6 +25,8 @@ SCQA opening, pyramid body:
 | "Challenges" | "Three structural contradictions block scaled deployment" |
 | "Our Solution" | "Three-phase path: Focus, Expand, Scale" |
 
+> **aws-ppt-master:** the assertion stays, its form follows `references/copy-voice.md` Rule 1b. A title ends in a noun or a number, not a verb ending: `국내 시장 전년 대비 23% 성장, 글로벌 평균 상회`, not `국내 시장이 전년 대비 23% 성장했습니다`. English titles take headline form without a terminal period.
+
 **Contextualize data** — pair a figure with a supported comparison when that comparison changes the decision; otherwise state its direct relevance or implication. Never invent a prior period, benchmark, competitor, target, or rank to satisfy the mode.
 
 **Structured decomposition** — when decomposing drivers, segments, or options, make branches meaningfully distinct and cover what the decision needs. Preserve real overlap or an acknowledged gap instead of fabricating a perfect MECE partition.

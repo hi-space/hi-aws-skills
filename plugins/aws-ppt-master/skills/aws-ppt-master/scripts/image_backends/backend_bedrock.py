@@ -69,6 +69,8 @@ PERMANENT_ERROR_CODES = {
     "ExpiredTokenException",
 }
 
+THROTTLE_ERROR_CODES = {"ThrottlingException", "TooManyRequestsException", "ServiceQuotaExceededException"}
+
 _PERMANENT_HINT = (
     "Bedrock refused the request. Check: (1) Model access for the Stability model is enabled in the "
     "Bedrock console for this region, (2) AWS_REGION points at a region that serves the model "
@@ -196,8 +198,10 @@ def generate(prompt: str,
                 raise
             if attempt >= max_retries:
                 break
-            limited = _error_code(exc) == "ThrottlingException"
-            delay = retry_delay(attempt, rate_limited=limited)
+            limited = _error_code(exc) in THROTTLE_ERROR_CODES
+            # exc lets the manifest runner own throttling (defer_rate_limits) and
+            # lets a server Retry-After win over the local backoff.
+            delay = retry_delay(attempt, rate_limited=limited, exc=exc)
             print(f"\n  [WARN] {'Throttled' if limited else f'Error: {exc}'}. Retrying in {delay}s...")
             time.sleep(delay)
 

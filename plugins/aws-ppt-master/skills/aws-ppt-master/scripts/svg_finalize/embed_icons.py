@@ -49,6 +49,7 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
+from xml.etree import ElementTree as ET
 
 _SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -56,7 +57,12 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from console_encoding import configure_utf8_stdio  # noqa: E402
 from resource_paths import icon_dir_for_svg  # noqa: E402
-from svg_to_pptx.drawingml.utils import parse_project_geometry_length  # noqa: E402
+from svg_to_pptx.drawingml.utils import (  # noqa: E402
+    INHERITABLE_ATTRS,
+    PROJECT_STROKE_ENUM_VALUES,
+    parse_inline_style,
+    parse_project_geometry_length,
+)
 
 configure_utf8_stdio()
 
@@ -88,6 +94,8 @@ _ICON_TRANSFORM_RE = re.compile(
     re.ASCII,
 )
 _ICON_STROKE_WIDTH_RE = re.compile(rf'{_NUMBER_PATTERN}(?:px|em|%)?')
+_SVG_ATTR_RE = re.compile(r'''\s+([\w.:-]+)\s*=\s*(["'])(.*?)\2''', re.DOTALL)
+_LOCAL_URL_RE = re.compile(r'''url\(\s*(['"]?)#([^\s)'"\\]+)\1\s*\)''', re.IGNORECASE)
 DEFAULT_ICON_BASE_SIZE = 24
 BaseGeometry = float | tuple[float, float, float, float]
 
@@ -143,6 +151,11 @@ def _base_geometry(base_size: BaseGeometry) -> tuple[float, float, float, float]
     return 0.0, 0.0, float(base_size), float(base_size)
 
 
+# Either quote style: a single-quoted marker silently fell back to a recolored
+# monochrome icon, dropping the asset's text, colors, and group transforms.
+_PRESERVE_COLOR_RE = re.compile(r'data-icon-style\s*=\s*["\']preserve-color["\']')
+
+
 def _is_preserve_color_asset(content: str) -> bool:
     """Project illustrations are vector assets, not recolorable monochrome icons.
 
@@ -150,13 +163,19 @@ def _is_preserve_color_asset(content: str) -> bool:
     extract_svg_assets.py and is the single source of truth — hand-authored
     multi-color assets must carry it to keep their colors and aspect ratio.
     """
-    return 'data-icon-style="preserve-color"' in content
+    return _PRESERVE_COLOR_RE.search(content) is not None
 
 
 def _detect_icon_style(content: str) -> str:
     """Detect whether an icon is fill-based or stroke-based."""
-    # stroke="currentColor" with fill="none" → stroke style
-    if 'stroke="currentColor"' in content and 'fill="none"' in content:
+    root = _root_presentation_attrs(content)
+    if root.get('stroke', '').lower() == 'currentcolor' and root.get('fill', '').lower() == 'none':
+        return 'stroke'
+    # Some assets declare their outline paint on individual shapes.
+    if (
+        re.search(r'''\sstroke\s*=\s*(["'])\s*currentcolor\s*\1''', content, re.IGNORECASE)
+        and re.search(r'''\sfill\s*=\s*(["'])\s*none\s*\1''', content, re.IGNORECASE)
+    ):
         return 'stroke'
     return 'fill'
 
@@ -170,26 +189,97 @@ def _extract_svg_body(content: str) -> list[str]:
     return [body] if body else []
 
 
-def _extract_shape_elements(content: str, color: str) -> list[str]:
-    """
-    Extract all drawable shape elements from an icon SVG, replacing
-    fill/stroke color references (currentColor or #xxxxxx) with the target color.
+def _presentation_attrs(tag: str) -> dict[str, str]:
+    """Resolve inline style over presentation attributes on one icon tag."""
+    attrs = {name: value.strip() for name, _, value in _SVG_ATTR_RE.findall(tag)}
+    attrs.update(parse_inline_style(attrs.get('style')))
+    return attrs
 
-    Supports: <path>, <circle>, <rect>, <line>, <polyline>, <polygon>, <ellipse>
-    """
+
+def _root_presentation_attrs(content: str) -> dict[str, str]:
+    root = re.search(r'<svg\b[^>]*>', content)
+    return _presentation_attrs(root[0]) if root else {}
+
+
+def _outline_defaults(content: str) -> dict[str, str]:
+    """Carry outline defaults from the root discarded during expansion."""
+    attrs = _root_presentation_attrs(content)
+    defaults = {
+        name: attrs[name] for name in ('stroke-linecap', 'stroke-linejoin')
+        if attrs.get(name) in PROJECT_STROKE_ENUM_VALUES[name]
+    }
+    if 'stroke-miterlimit' in attrs:
+        defaults['stroke-miterlimit'] = attrs['stroke-miterlimit']
+    return defaults
+
+
+def _normalize_evenodd_path(attrs: str) -> str:
+    """Encode even-odd holes as opposite contour directions for DrawingML."""
+    if (_attr_value(attrs, 'fill-rule') or '').strip() != 'evenodd':
+        return attrs
+    data = _attr_value(attrs, 'd')
+    if not data:
+        return attrs
+
+    from svg_to_pptx import shape_boolean
+    from svg_to_pptx.drawingml import paths
+
+    try:
+        pathops = shape_boolean._load_pathops()
+        commands = paths.svg_path_to_absolute(paths.parse_svg_path(data))
+        path = shape_boolean._commands_to_pathops(paths.normalize_path_commands(commands), pathops)
+        path.fillType = pathops.FillType.EVEN_ODD
+        winding = shape_boolean._simplify_path(path, pathops)
+        data = shape_boolean._pathops_to_svg_path(winding, pathops)
+    except (OSError, RuntimeError, TypeError, ValueError, ArithmeticError) as exc:
+        print(f'[WARN] Keeping original even-odd icon path: {exc}', file=sys.stderr)
+        return attrs
+
+    def replace_geometry(match: re.Match[str]) -> str:
+        if match[1] == 'd':
+            return f' d="{_xml_attr(data)}"'
+        return '' if match[1] in ('fill-rule', 'clip-rule') else match[0]
+
+    return _SVG_ATTR_RE.sub(replace_geometry, attrs)
+
+
+def _extract_shape_elements(content: str, style: str) -> list[str]:
+    """Extract icon geometry with the paint overrides needed by its style."""
     shape_tags = ('path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse')
     pattern = r'<(' + '|'.join(shape_tags) + r')(\s[^>]*)?(?:/>|></\1>)'
     matches = re.findall(pattern, content, re.DOTALL)
 
+    # An outline icon's root is fill="none" stroke="currentColor"; an element that
+    # overrides it (fill="currentColor", optionally stroke="none") is a filled
+    # detail and keeps that paint. generate_icon_group resolves currentColor.
+    def inherit_paint(match: re.Match[str]) -> str:
+        name, _, value = match.groups()
+        if name == 'stroke-width':
+            return ''
+        if name in ('fill', 'stroke'):
+            value = value.strip().lower()
+            if value in ('currentcolor', 'none'):
+                if style == 'stroke' and (name, value) in (('fill', 'currentcolor'), ('stroke', 'none')):
+                    return match[0]
+                return ''
+            if re.fullmatch(r'#[0-9a-f]{3,6}', value):
+                return ''
+        return match[0]
+
+    defaults = _outline_defaults(content) if style == 'stroke' else {}
     elements = []
     for tag, attrs in matches:
-        # Remove standalone fill/stroke color attrs so outer <g> controls color.
-        # Also strip stroke-width so the outer <g> can override it (otherwise the
-        # icon's source stroke-width="2" would shadow any caller-specified value).
-        attrs_clean = re.sub(r'\s*fill="(?:currentColor|#[0-9a-fA-F]{3,6}|none)"', '', attrs)
-        attrs_clean = re.sub(r'\s*stroke="(?:currentColor|#[0-9a-fA-F]{3,6}|none)"', '', attrs_clean)
-        attrs_clean = re.sub(r'\s*stroke-width="[^"]*"', '', attrs_clean)
-        elements.append(f'<{tag}{attrs_clean}/>')
+        attrs = _SVG_ATTR_RE.sub(inherit_paint, attrs)
+        if defaults:
+            child = _presentation_attrs(attrs)
+            if child.get('stroke', '').lower() != 'none':
+                attrs += ''.join(
+                    f' {name}="{_xml_attr(value)}"'
+                    for name, value in defaults.items() if name not in child
+                )
+        elif style == 'fill' and tag == 'path' and 'fill-rule' in attrs:
+            attrs = _normalize_evenodd_path(attrs)
+        elements.append(f'<{tag}{attrs}/>')
 
     return elements
 
@@ -313,6 +403,14 @@ def extract_paths_from_icon(
     if _is_preserve_color_asset(content):
         geometry = _get_viewbox_geometry(content) or (0.0, 0.0, DEFAULT_ICON_BASE_SIZE, DEFAULT_ICON_BASE_SIZE)
         elements = _extract_svg_body(content)
+        root_attrs = _root_presentation_attrs(content)
+        inherited = ''.join(
+            f' {name}="{_xml_attr(html.unescape(root_attrs[name]))}"'
+            for name in (*INHERITABLE_ATTRS, 'opacity', 'display', 'visibility')
+            if name in root_attrs
+        )
+        if elements and inherited:
+            elements = [f'<g{inherited}>{elements[0]}</g>']
         if target_dir is not None:
             elements = [
                 _rebase_preserve_asset_hrefs(
@@ -326,7 +424,7 @@ def extract_paths_from_icon(
 
     style = _detect_icon_style(content)
     base_size = _get_viewbox_size(content) or 16
-    elements = _extract_shape_elements(content, target_color)
+    elements = _extract_shape_elements(content, style)
     return elements, style, base_size
 
 
@@ -388,6 +486,16 @@ def parse_use_element(use_match: str) -> dict[str, str | float]:
     if stroke_width_value is not None:
         attrs['stroke-width'] = _validate_icon_attr(stroke_width_value, 'stroke-width', _ICON_STROKE_WIDTH_RE)
 
+    # These belong to the authored object, rather than the icon's local
+    # geometry. Keep them on the replacement group, including visibility.
+    for match in re.finditer(
+        r'''(?<!\S)(id|class|style|opacity|display|visibility|fill-opacity|stroke-opacity|'''
+        r'''stroke-miterlimit|clip-path|filter|data-pptx-[\w.-]+|data-edit-[\w.-]+)\s*=\s*(["'])(.*?)\2''',
+        use_match,
+        re.DOTALL,
+    ):
+        attrs[match.group(1)] = html.unescape(match.group(3))
+
     return attrs
 
 
@@ -396,28 +504,73 @@ def resolve_icon_color(attrs: dict[str, str | float], style: str) -> str:
     if style == 'preserve':
         return 'preserve'
 
-    fill = str(attrs.get('fill', '')).strip()
-    stroke = str(attrs.get('stroke', '')).strip()
+    inline = parse_inline_style(str(attrs.get('style', '')))
+    fill = inline.get('fill') or str(attrs.get('fill', '')).strip()
+    stroke = inline.get('stroke') or str(attrs.get('stroke', '')).strip()
     if fill:
         _validate_icon_attr(fill, 'fill', _ICON_COLOR_RE)
     if stroke:
         _validate_icon_attr(stroke, 'stroke', _ICON_COLOR_RE)
 
     if style == 'stroke':
-        if fill and fill != 'none':
-            return fill
-        if stroke and stroke != 'none':
+        if 'stroke' in inline and stroke.lower() != 'none':
             return stroke
-        return '#000000'
+        if fill and fill.lower() != 'none':
+            return fill
+        if stroke and stroke.lower() != 'none':
+            return stroke
+        return inline.get('stroke', '#000000')
 
     if fill:
         return fill
-    if stroke and stroke != 'none':
+    if stroke and stroke.lower() != 'none':
         return stroke
     return '#000000'
 
 
-def generate_icon_group(attrs: dict[str, str | float], elements: list[str], style: str, base_size: BaseGeometry) -> str:
+def collect_svg_ids(content: str) -> set[str]:
+    """Collect document IDs before embedding instance-local icon content."""
+    return {elem_id for elem in ET.fromstring(content).iter() if (elem_id := elem.get('id'))}
+
+
+def _namespace_icon_elements(elements: list[str], used_ids: set[str]) -> list[str]:
+    """Reserve a deterministic instance prefix and rewrite its local references."""
+    content = '\n'.join(elements)
+    try:
+        root = ET.fromstring(f'<g xmlns:xlink="http://www.w3.org/1999/xlink">{content}</g>')
+    except ET.ParseError as exc:
+        raise ValueError('Icon content is not valid SVG; repair the project-local icon XML and retry') from exc
+    local_ids = {elem_id for elem in root.iter() if (elem_id := elem.get('id'))}
+    if not local_ids:
+        return elements
+    instance = 1
+    while any(elem_id.startswith(f'icon-instance-{instance}-') for elem_id in used_ids):
+        instance += 1
+    mapping = {elem_id: f'icon-instance-{instance}-{elem_id}' for elem_id in local_ids}
+    used_ids.update(mapping.values())
+    for elem in root.iter():
+        for name, value in list(elem.attrib.items()):
+            if name == 'id':
+                elem.set(name, mapping[value])
+            elif name.rsplit('}', 1)[-1] == 'href' and value.startswith('#'):
+                if value[1:] in mapping:
+                    elem.set(name, f'#{mapping[value[1:]]}')
+            else:
+                elem.set(name, _LOCAL_URL_RE.sub(
+                    lambda match: f'url({match[1]}#{mapping.get(match[2], match[2])}{match[1]})', value,
+                ))
+    leading_text = [html.escape(root.text, quote=False)] if root.text else []
+    return leading_text + [ET.tostring(child, encoding='unicode') for child in root]
+
+
+def generate_icon_group(
+    attrs: dict[str, str | float],
+    elements: list[str],
+    style: str,
+    base_size: BaseGeometry,
+    *,
+    used_ids: set[str] | None = None,
+) -> str:
     """
     Generate the icon's <g> element.
 
@@ -426,6 +579,7 @@ def generate_icon_group(attrs: dict[str, str | float], elements: list[str], styl
         elements:  List of drawable SVG elements
         style:     'fill', 'stroke', or 'preserve'
         base_size: Icon's natural size, or full viewBox geometry for preserve assets
+        used_ids:  Document IDs, extended with each embedded instance's internal IDs
 
     Returns:
         Complete <g> element string
@@ -455,14 +609,35 @@ def generate_icon_group(attrs: dict[str, str | float], elements: list[str], styl
             f'scale({_format_number(scale_x)}, {_format_number(scale_y)})'
         )
 
-    elements_str = '\n    '.join(elements)
+    if used_ids is None:
+        used_ids = set()
+    if attrs.get('id'):
+        used_ids.add(str(attrs['id']))
+    elements_str = '\n    '.join(_namespace_icon_elements(elements, used_ids))
+    if style == 'stroke' and attrs.get('style'):
+        # A fill supplied as the icon color must not flood the outline's interior.
+        inline = parse_inline_style(str(attrs['style']))
+        if 'fill' in inline:
+            del inline['fill']
+            attrs = attrs.copy()
+            del attrs['style']
+            if inline:
+                attrs['style'] = ';'.join(f'{key}:{value}' for key, value in inline.items())
+    context_attrs = ''.join(
+        f' {key}="{_xml_attr(value)}"'
+        for key, value in attrs.items()
+        if key in {
+            'id', 'class', 'style', 'opacity', 'display', 'visibility',
+            'fill-opacity', 'stroke-opacity', 'stroke-miterlimit', 'clip-path', 'filter',
+        } or key.startswith(('data-pptx-', 'data-edit-'))
+    )
 
     if style == 'preserve':
         if min_x or min_y:
             inner_transform = f'translate({_format_number(-min_x)}, {_format_number(-min_y)})'
             elements_str = f'<g transform="{_xml_attr(inner_transform)}">\n    {elements_str}\n    </g>'
         return f'''<!-- icon: {_xml_attr(icon_name)} -->
-  <g transform="{_xml_attr(transform)}">
+  <g transform="{_xml_attr(transform)}"{context_attrs}>
     {elements_str}
   </g>'''
 
@@ -472,11 +647,18 @@ def generate_icon_group(attrs: dict[str, str | float], elements: list[str], styl
         # pre-change visual output.
         stroke_width = attrs.get('stroke-width', '2')
         color_attrs = f'fill="none" stroke="{_xml_attr(color)}" stroke-width="{_xml_attr(stroke_width)}"'
+
+        def resolve_detail_fill(match: re.Match[str]) -> str:
+            if match[1] == 'fill' and match[3].strip().lower() == 'currentcolor':
+                return f' fill="{_xml_attr(color)}"'
+            return match[0]
+
+        elements_str = _SVG_ATTR_RE.sub(resolve_detail_fill, elements_str)
     else:
         color_attrs = f'fill="{_xml_attr(color)}"'
 
     return f'''<!-- icon: {_xml_attr(icon_name)} -->
-  <g transform="{_xml_attr(transform)}" {color_attrs}>
+  <g transform="{_xml_attr(transform)}" {color_attrs}{context_attrs}>
     {elements_str}
   </g>'''
 
@@ -516,6 +698,7 @@ def process_svg_file(
     
     replaced_count = 0
     new_content = content
+    used_ids = collect_svg_ids(content)
     
     # Replace from back to front to avoid position offset
     for match in reversed(matches):
@@ -553,7 +736,7 @@ def process_svg_file(
                 f'{svg_path.name}: icon has no embeddable shapes: {icon_name}'
             )
         
-        replacement = generate_icon_group(attrs, elements, style, base_size)
+        replacement = generate_icon_group(attrs, elements, style, base_size, used_ids=used_ids)
         
         if verbose or dry_run:
             print(f"  [*] {icon_name}: x={attrs.get('x', 0)}, y={attrs.get('y', 0)}, "

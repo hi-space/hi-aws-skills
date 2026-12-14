@@ -52,15 +52,6 @@ DEPRECATED_IMAGE_KEYS = {
     "IMAGE_BASE_URL",
 }
 
-# All aspect ratios accepted by the unified CLI
-# (each backend validates its own subset internally)
-ALL_ASPECT_RATIOS = [
-    "1:1", "1:2", "1:3", "1:4", "1:8",
-    "2:1", "2:3", "3:1", "3:2", "3:4", "4:1", "4:3",
-    "4:5", "5:4", "8:1", "9:16", "9:21", "10:16",
-    "16:9", "16:10", "21:9",
-]
-
 ALL_IMAGE_SIZES = ["512px", "1K", "2K", "4K"]
 
 BACKEND_REGISTRY = {
@@ -219,19 +210,26 @@ def _print_backend_list() -> None:
     _print_backend_resolution()
 
 
-def _check_backend_aspect_ratio(backend_module, aspect_ratio: str) -> None:
-    """Fail before the request when the resolved backend rejects this ratio.
+def _aspect_ratio_arg(value: str) -> str:
+    """argparse type: any positive W:H, kept as written for the backend to fit."""
+    from image_backends.backend_common import parse_aspect_ratio
 
-    ``ALL_ASPECT_RATIOS`` is the union across backends; each backend module
-    may narrow it with ``VALID_ASPECT_RATIOS``.
-    """
-    valid = getattr(backend_module, "VALID_ASPECT_RATIOS", None)
-    if valid and aspect_ratio not in valid:
-        name = getattr(backend_module, "__name__", "backend").rsplit(".", 1)[-1]
-        raise ValueError(
-            f"aspect_ratio '{aspect_ratio}' is not supported by {name}. "
-            f"Valid for this backend: {list(valid)}"
-        )
+    try:
+        parse_aspect_ratio(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return value
+
+
+def _positive_int_arg(value: str) -> int:
+    """Parse a positive integer for argparse."""
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("Expected a positive integer.") from exc
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("Expected a positive integer.")
+    return parsed
 
 
 def _resolve_backend() -> tuple[object, str]:
@@ -347,6 +345,10 @@ RETRYABLE_STATUSES = {STATUS_PENDING, STATUS_FAILED}
 REQUIRED_ITEM_FIELDS = ("filename", "prompt", "aspect_ratio", "status")
 VALID_PAGE_ROLES = {"local", "hero_page", "full_page"}
 VALID_TEXT_POLICIES = {"none", "embedded"}
+VALID_BACKGROUNDS = {"auto", "opaque", "transparent"}
+TRANSPARENT_OUTPUT_EXTENSIONS = {".png", ".webp", ".gif"}
+MIN_GIF_FRAMES = 2
+MAX_GIF_FRAMES = 16
 STRUCTURAL_IMAGE_TYPES = {
     "infographic",
     "flowchart",
@@ -406,9 +408,10 @@ def load_manifest(path: str) -> dict:
 
     Each item requires: `filename`, `prompt`, `aspect_ratio`, `status`.
     Optional: `image_size`, `model`, `alt_text`, `purpose`, `type`,
-    `page_role`, `text_policy`, `slice_grid`, `slice_names`, `last_error`.
+    `page_role`, `text_policy`, `background`, `reference_image`,
+    `gif_frames`, `gif_frame_ms`, `slice_grid`, `slice_names`, `last_error`.
     """
-    from image_backends.backend_common import normalize_image_size
+    from image_backends.backend_common import normalize_image_size, parse_aspect_ratio
 
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -485,11 +488,10 @@ def load_manifest(path: str) -> dict:
                 f"{prefix} status '{item['status']}' is invalid. "
                 f"Valid: {sorted(VALID_STATUSES)}"
             )
-        if item["aspect_ratio"] not in ALL_ASPECT_RATIOS:
-            raise ValueError(
-                f"{prefix} aspect_ratio '{item['aspect_ratio']}' is invalid. "
-                f"Valid: {ALL_ASPECT_RATIOS}"
-            )
+        try:
+            parse_aspect_ratio(item["aspect_ratio"])
+        except ValueError as exc:
+            raise ValueError(f"{prefix} {exc}") from exc
         if "image_size" in item:
             image_size = item["image_size"]
             if not isinstance(image_size, str) or not image_size.strip():
@@ -551,12 +553,67 @@ def load_manifest(path: str) -> dict:
                 )
         if "last_error" in item and not isinstance(item["last_error"], str):
             raise ValueError(f"{prefix} field 'last_error' must be a string")
+
+        normalized_background: str | None = None
+        if "background" in item:
+            background = item["background"]
+            if not isinstance(background, str) or not background.strip():
+                raise ValueError(
+                    f"{prefix} field 'background' must be a non-empty string when present"
+                )
+            normalized_background = background.strip().lower()
+            if normalized_background not in VALID_BACKGROUNDS:
+                raise ValueError(
+                    f"{prefix} background '{background}' is invalid. "
+                    f"Valid: {sorted(VALID_BACKGROUNDS)}"
+                )
+
+        has_gif_frames = "gif_frames" in item
+        if "gif_frame_ms" in item:
+            if not has_gif_frames:
+                raise ValueError(
+                    f"{prefix} field 'gif_frame_ms' requires 'gif_frames'"
+                )
+            gif_frame_ms = item["gif_frame_ms"]
+            if type(gif_frame_ms) is not int or gif_frame_ms <= 0:
+                raise ValueError(
+                    f"{prefix} field 'gif_frame_ms' must be a positive integer"
+                )
+        if has_gif_frames:
+            gif_frames = item["gif_frames"]
+            if type(gif_frames) is not int or not (
+                MIN_GIF_FRAMES <= gif_frames <= MAX_GIF_FRAMES
+            ):
+                raise ValueError(
+                    f"{prefix} field 'gif_frames' must be an integer from "
+                    f"{MIN_GIF_FRAMES} to {MAX_GIF_FRAMES}"
+                )
+
+        reference_image: str | None = None
+        if "reference_image" in item:
+            ref_val = item["reference_image"]
+            if not isinstance(ref_val, str) or not ref_val.strip():
+                raise ValueError(
+                    f"{prefix} field 'reference_image' must be a non-empty string when present"
+                )
+            _validate_bare_output_name(
+                ref_val,
+                field_name=f"{prefix} field 'reference_image'",
+                require_extension=True,
+                reject_parent_marker=True,
+            )
+            reference_image = ref_val
+
         has_slice_grid = "slice_grid" in item
         has_slice_names = "slice_names" in item
         slice_outputs: list[str] = []
         if has_slice_grid != has_slice_names:
             raise ValueError(
                 f"{prefix} fields 'slice_grid' and 'slice_names' must appear together"
+            )
+        if has_gif_frames and has_slice_grid:
+            raise ValueError(
+                f"{prefix} cannot combine 'gif_frames' with 'slice_grid'/'slice_names'"
             )
         if has_slice_grid:
             slice_grid = item["slice_grid"]
@@ -614,6 +671,23 @@ def load_manifest(path: str) -> dict:
             field_name=f"{prefix} field 'filename'",
             require_extension=True,
         )
+        suffix_lower = filename_path.suffix.lower()
+        if (
+            normalized_background == "transparent"
+            and suffix_lower not in TRANSPARENT_OUTPUT_EXTENSIONS
+        ):
+            raise ValueError(
+                f"{prefix} background='transparent' requires a .png, .webp, "
+                f"or .gif filename, got {fname!r}"
+            )
+        if has_gif_frames and suffix_lower != ".gif":
+            raise ValueError(
+                f"{prefix} field 'gif_frames' requires a .gif filename, got {fname!r}"
+            )
+        if reference_image is not None and reference_image.casefold() == fname.casefold():
+            raise ValueError(
+                f"{prefix} field 'reference_image' cannot reference its own filename {fname!r}"
+            )
         normalized_filename = fname.casefold()
         if normalized_filename in claimed_outputs:
             raise ValueError(
@@ -639,6 +713,34 @@ def load_manifest(path: str) -> dict:
             claimed_outputs[output_name] = (
                 f"slice output {output_name!r} from items[{i}]"
             )
+
+    producer_by_name = {
+        item["filename"].casefold(): i for i, item in enumerate(items)
+    }
+    visit_state: dict[int, int] = {}
+    for i in range(len(items)):
+        if visit_state.get(i, 0) != 0:
+            continue
+        trail: list[int] = []
+        node: int | None = i
+        while node is not None:
+            state = visit_state.get(node, 0)
+            if state == 2:
+                break
+            if state == 1:
+                cycle_start = trail.index(node)
+                cycle_names = " -> ".join(
+                    items[idx]["filename"] for idx in trail[cycle_start:] + [node]
+                )
+                raise ValueError(
+                    f"{path}: cyclic reference_image dependency: {cycle_names}"
+                )
+            visit_state[node] = 1
+            trail.append(node)
+            ref = items[node].get("reference_image")
+            node = producer_by_name.get(ref.casefold()) if ref else None
+        for idx in trail:
+            visit_state[idx] = 2
 
     legacy_parts = []
     if missing_page_role:
@@ -711,6 +813,20 @@ def _materialize_manifest_image(saved_path: str, target_path: Path) -> str:
     return str(target_path)
 
 
+def _completion_note(saved_path: str, aspect_ratio: str) -> str:
+    """Name the delivered pixels so a backend's nearest-size fallback stays attributable."""
+    try:
+        from PIL import Image
+        with Image.open(saved_path) as image:
+            width, height = image.size
+            n_frames = getattr(image, "n_frames", 1) if getattr(image, "is_animated", False) else 1
+    except (ImportError, OSError):
+        return ""
+    if n_frames > 1:
+        return f"  {width}x{height} ({n_frames} frames, requested {aspect_ratio})"
+    return f"  {width}x{height} (requested {aspect_ratio})"
+
+
 def _run_manifest(manifest: dict, manifest_path: str, backend_module, *,
                   initial_concurrency: int,
                   image_size: str,
@@ -748,10 +864,15 @@ def _run_manifest(manifest: dict, manifest_path: str, backend_module, *,
     output_dir = str(manifest_output_dir)
 
     from image_backends.backend_common import (
+        MAX_RETRY_WAIT,
+        defer_rate_limits,
         is_global_permanent_error,
         is_permanent_error,
         is_rate_limit_error,
+        retry_after_seconds,
+        safe_print,
         validate_image_file,
+        validate_reference_image,
     )
 
     items = manifest["items"]
@@ -794,6 +915,9 @@ def _run_manifest(manifest: dict, manifest_path: str, backend_module, *,
     )
 
     queue: list[int] = list(pending_idx)
+    producer_by_name = {
+        it["filename"].casefold(): i for i, it in enumerate(items)
+    }
     ok_count = 0
     fail_count = 0
     current = max(1, initial_concurrency)
@@ -805,125 +929,239 @@ def _run_manifest(manifest: dict, manifest_path: str, backend_module, *,
     def _one(idx: int):
         item = items[idx]
         try:
-            _check_backend_aspect_ratio(backend_module, item["aspect_ratio"])
-            saved_path = backend_module.generate(
-                prompt=item["prompt"],
-                aspect_ratio=item["aspect_ratio"],
-                image_size=item.get("image_size", image_size),
-                output_dir=output_dir,
-                filename=Path(item["filename"]).stem,
-                model=item.get("model", model),
-            )
+            gen_kwargs: dict[str, object] = {
+                "prompt": item["prompt"],
+                "aspect_ratio": item["aspect_ratio"],
+                "image_size": item.get("image_size", image_size),
+                "output_dir": output_dir,
+                "filename": item["filename"],  # the backend writes this exact extension
+                "model": item.get("model", model),
+            }
+            if "background" in item:
+                if not getattr(backend_module, "SUPPORTS_BACKGROUND", False):
+                    raise ValueError(
+                        "backend does not support per-item 'background' "
+                        f"({item['background']!r}). The bedrock backend does not."
+                    )
+                gen_kwargs["background"] = item["background"].strip().lower()
+            if "reference_image" in item:
+                if not getattr(backend_module, "SUPPORTS_REFERENCE_IMAGE", False):
+                    raise ValueError(
+                        "backend does not support 'reference_image' edits. "
+                        "The bedrock backend does not."
+                    )
+                ref_name = item["reference_image"]
+                dep = producer_by_name.get(ref_name.casefold())
+                if dep is not None:
+                    ref_name = items[dep]["filename"]
+                ref_path = Path(output_dir) / ref_name
+                if not ref_path.is_file():
+                    raise ValueError(
+                        f"reference_image file not found: {ref_path}"
+                    )
+                validate_reference_image(str(ref_path))
+                gen_kwargs["reference_image"] = str(ref_path)
+            if "gif_frames" in item:
+                if not getattr(backend_module, "SUPPORTS_GIF", False):
+                    raise ValueError(
+                        "backend does not support GIF output ('gif_frames'). "
+                        "The bedrock backend does not."
+                    )
+                gen_kwargs["gif_frames"] = item["gif_frames"]
+                if "gif_frame_ms" in item:
+                    gen_kwargs["gif_frame_ms"] = item["gif_frame_ms"]
+            saved_path = backend_module.generate(**gen_kwargs)
             saved_path = _materialize_manifest_image(
                 saved_path,
                 Path(output_dir) / item["filename"],
             )
-            return idx, saved_path, None
         except Exception as exc:  # noqa: BLE001 — backend raises arbitrary types
             return idx, None, exc
+        # Persist success in the worker: an interrupt in the main thread still
+        # waits for in-flight requests, and their paid results must not be lost.
+        with state_lock:
+            item["status"] = STATUS_GENERATED
+            item.pop("last_error", None)
+            save_manifest(manifest_path, manifest)
+        return idx, saved_path, None
 
-    while queue:
-        batch_size = min(current, len(queue))
-        batch_idx = queue[:batch_size]
-        queue = queue[batch_size:]
-
-        print(
-            f"--- Batch of {batch_size} (concurrency={current}, "
-            f"remaining_after={len(queue)}) ---"
-        )
-
-        rate_limited = False
-        with concurrent.futures.ThreadPoolExecutor(max_workers=batch_size) as ex:
-            futures = [ex.submit(_one, i) for i in batch_idx]
-            for fut in concurrent.futures.as_completed(futures):
-                idx, saved_path, exc = fut.result()
-                item = items[idx]
-                with state_lock:
-                    if exc is None:
-                        item["status"] = STATUS_GENERATED
-                        item.pop("last_error", None)
-                        ok_count += 1
-                        print(f"  [OK]   {item['filename']}")
-                    elif isinstance(exc, ValueError) or is_permanent_error(exc):
-                        global_error = is_global_permanent_error(exc)
-                        item["status"] = STATUS_FAILED
-                        error_scope = "Global" if global_error else "Permanent"
-                        repair_target = (
-                            "backend access" if global_error else "model or request"
-                        )
-                        item["last_error"] = (
-                            f"{error_scope} backend error: {exc}"
-                        )[:500]
-                        fail_count += 1
-                        if global_error:
-                            stopped_for_global_error = True
-                        print(
-                            f"  [FAIL] {item['filename']}: {exc} "
-                            f"(status=Failed; repair {repair_target} before retry)"
-                        )
-                    elif is_rate_limit_error(exc):
-                        rate_limited = True
-                        attempts = rate_limit_attempts.get(idx, 0) + 1
-                        rate_limit_attempts[idx] = attempts
-                        if (
-                            current == 1
-                            or attempts >= MAX_MANIFEST_RATE_LIMIT_ATTEMPTS
-                        ):
-                            boundary = (
-                                "serial concurrency reached"
-                                if current == 1
-                                else "rate-limit attempt budget exhausted"
-                            )
+    defer_rate_limits(True)
+    try:
+        while queue:
+            # Cascade-fail items whose same-manifest reference_image producer is
+            # no longer queued and cannot supply the source file.
+            cascaded = True
+            saved_cascade = False
+            while cascaded and queue:
+                cascaded = False
+                queued_set = set(queue)
+                next_queue: list[int] = []
+                for idx in queue:
+                    item = items[idx]
+                    ref = item.get("reference_image")
+                    dep = producer_by_name.get(ref.casefold()) if ref else None
+                    if dep is not None and dep not in queued_set:
+                        dep_status = items[dep]["status"]
+                        ref_path = Path(output_dir) / items[dep]["filename"]
+                        if dep_status == STATUS_FAILED:
                             item["status"] = STATUS_FAILED
                             item["last_error"] = (
-                                f"Rate limit persisted ({boundary}; "
-                                f"attempt {attempts}): {exc}"
+                                f"Reference image '{ref}' unavailable "
+                                "(source item failed)"
                             )[:500]
                             fail_count += 1
-                            stopped_for_rate_limit = True
+                            cascaded = True
+                            saved_cascade = True
                             print(
-                                f"  [FAIL] {item['filename']}: {exc} "
-                                f"({boundary}; status=Failed)"
+                                f"  [FAIL] {item['filename']}: {item['last_error']}"
                             )
-                        else:
-                            queue.append(idx)
+                            continue
+                        if dep_status == STATUS_NEEDS_MANUAL and not ref_path.is_file():
+                            item["status"] = STATUS_FAILED
+                            item["last_error"] = (
+                                f"Reference image '{ref}' not found on disk "
+                                "(source item is Needs-Manual)"
+                            )[:500]
+                            fail_count += 1
+                            cascaded = True
+                            saved_cascade = True
                             print(
-                                f"  [RATE] {item['filename']} — requeued "
-                                f"(attempt {attempts}/"
-                                f"{MAX_MANIFEST_RATE_LIMIT_ATTEMPTS})"
+                                f"  [FAIL] {item['filename']}: {item['last_error']}"
                             )
-                    else:
-                        item["status"] = STATUS_FAILED
-                        item["last_error"] = str(exc)[:500]
-                        fail_count += 1
-                        print(
-                            f"  [FAIL] {item['filename']}: {exc} "
-                            "(status=Failed; retry or mark Needs-Manual before Executor)"
-                        )
-                    save_manifest(manifest_path, manifest)
+                            continue
+                    next_queue.append(idx)
+                queue = next_queue
+            if saved_cascade:
+                save_manifest(manifest_path, manifest)
+            if not queue:
+                break
 
-        if stopped_for_global_error:
+            queued_set = set(queue)
+            ready: list[int] = []
+            waiting: list[int] = []
+            for idx in queue:
+                ref = items[idx].get("reference_image")
+                dep = producer_by_name.get(ref.casefold()) if ref else None
+                if dep is not None and dep in queued_set:
+                    waiting.append(idx)
+                else:
+                    ready.append(idx)
+            if not ready:
+                break
+
+            batch_size = min(current, len(ready))
+            batch_idx = ready[:batch_size]
+            queue = ready[batch_size:] + waiting
+
             print(
-                "\n  Backend authentication or billing requires repair. "
-                "Stopping new batches; untouched items remain retryable.\n"
+                f"--- Batch of {batch_size} (concurrency={current}, "
+                f"remaining_after={len(queue)}) ---"
             )
-            break
-        if stopped_for_rate_limit:
-            print(
-                "\n  Persistent rate limit reached the run boundary. "
-                "Stopping without switching providers; untouched items remain retryable.\n"
-            )
-            break
-        if rate_limited and current > 1 and queue:
-            new_current = max(1, current // 2)
-            print(
-                f"\n  ⚠ Rate-limit hit — concurrency {current} → {new_current}, "
-                "pausing 10s before next batch\n"
-            )
-            current = new_current
-            time.sleep(10)
-        elif queue:
-            time.sleep(2)
+
+            rate_limited = False
+            server_wait = 0
+            with concurrent.futures.ThreadPoolExecutor(max_workers=batch_size) as ex:
+                futures = [ex.submit(_one, i) for i in batch_idx]
+                for fut in concurrent.futures.as_completed(futures):
+                    idx, saved_path, exc = fut.result()
+                    item = items[idx]
+                    with state_lock:
+                        if exc is None:
+                            ok_count += 1
+                            note = _completion_note(saved_path, item["aspect_ratio"])
+                            print(f"  [OK]   {item['filename']}{note}")
+                        elif isinstance(exc, ValueError) or is_permanent_error(exc):
+                            global_error = is_global_permanent_error(exc)
+                            item["status"] = STATUS_FAILED
+                            error_scope = "Global" if global_error else "Permanent"
+                            repair_target = (
+                                "backend access" if global_error else "model or request"
+                            )
+                            item["last_error"] = (
+                                f"{error_scope} backend error: {exc}"
+                            )[:500]
+                            fail_count += 1
+                            if global_error:
+                                stopped_for_global_error = True
+                            safe_print(
+                                f"  [FAIL] {item['filename']}: {exc} "
+                                f"(status=Failed; repair {repair_target} before retry)"
+                            )
+                        elif is_rate_limit_error(exc):
+                            rate_limited = True
+                            server_wait = max(server_wait, retry_after_seconds(exc) or 0)
+                            attempts = rate_limit_attempts.get(idx, 0) + 1
+                            rate_limit_attempts[idx] = attempts
+                            if (
+                                current == 1
+                                or attempts >= MAX_MANIFEST_RATE_LIMIT_ATTEMPTS
+                            ):
+                                boundary = (
+                                    "serial concurrency reached"
+                                    if current == 1
+                                    else "rate-limit attempt budget exhausted"
+                                )
+                                item["status"] = STATUS_FAILED
+                                item["last_error"] = (
+                                    f"Rate limit persisted ({boundary}; "
+                                    f"attempt {attempts}): {exc}"
+                                )[:500]
+                                fail_count += 1
+                                stopped_for_rate_limit = True
+                                safe_print(
+                                    f"  [FAIL] {item['filename']}: {exc} "
+                                    f"({boundary}; status=Failed)"
+                                )
+                            else:
+                                queue.append(idx)
+                                print(
+                                    f"  [RATE] {item['filename']} — requeued "
+                                    f"(attempt {attempts}/"
+                                    f"{MAX_MANIFEST_RATE_LIMIT_ATTEMPTS})"
+                                )
+                        else:
+                            item["status"] = STATUS_FAILED
+                            item["last_error"] = str(exc)[:500]
+                            fail_count += 1
+                            safe_print(
+                                f"  [FAIL] {item['filename']}: {exc} "
+                                "(status=Failed; retry or mark Needs-Manual before Executor)"
+                            )
+                        save_manifest(manifest_path, manifest)
+
+            if stopped_for_global_error:
+                print(
+                    "\n  Backend authentication or billing requires repair. "
+                    "Stopping new batches; untouched items remain retryable.\n"
+                )
+                break
+            if rate_limited and server_wait > MAX_RETRY_WAIT:
+                stopped_for_rate_limit = True
+                print(
+                    f"\n  Provider asked to wait {server_wait}s (over {MAX_RETRY_WAIT}s). "
+                    "Stopping now; rerun the manifest later, unfinished items remain retryable.\n"
+                )
+                break
+            if stopped_for_rate_limit:
+                print(
+                    "\n  Persistent rate limit reached the run boundary. "
+                    "Stopping without switching providers; untouched items remain retryable.\n"
+                )
+                break
+            if rate_limited and current > 1 and queue:
+                new_current = max(1, current // 2)
+                # Wait at least as long as the provider asked (Retry-After), never under 10s.
+                pause = max(10, server_wait)
+                print(
+                    f"\n  ⚠ Rate-limit hit — concurrency {current} → {new_current}, "
+                    f"pausing {pause}s before next batch\n"
+                )
+                current = new_current
+                time.sleep(pause)
+            elif queue:
+                time.sleep(2)
+    finally:
+        defer_rate_limits(False)
 
     stopped_early = stopped_for_global_error or stopped_for_rate_limit
     run_state = "Stopped" if stopped_early else "Done"
@@ -1014,6 +1252,10 @@ def render_manifest_md(manifest: dict) -> str:
             ("Aspect ratio", "aspect_ratio"),
             ("Image size", "image_size"),
             ("Model", "model"),
+            ("Background", "background"),
+            ("Reference image", "reference_image"),
+            ("GIF frames", "gif_frames"),
+            ("GIF frame ms", "gif_frame_ms"),
             ("Slice grid", "slice_grid"),
             ("Slice names", "slice_names"),
             ("Status", "status"),
@@ -1023,7 +1265,7 @@ def render_manifest_md(manifest: dict) -> str:
                 value = "local (legacy default)"
             elif not value and key == "text_policy":
                 value = "none (legacy default)"
-            if value:
+            if value is not None and value != "":
                 lines.append(f"| {label} | {value} |")
         if item.get("last_error"):
             lines.append(f"| Last error | {item['last_error']} |")
@@ -1068,8 +1310,11 @@ def main() -> None:
         )
     )
     parser.add_argument(
-        "--aspect_ratio", default="1:1", choices=ALL_ASPECT_RATIOS,
-        help=f"Aspect ratio. Default: 1:1."
+        "--aspect_ratio", default="1:1", type=_aspect_ratio_arg,
+        help=(
+            "Requested aspect ratio, any positive W:H (e.g. 16:9, 4:1, 1.85:1). "
+            "Each backend outputs the nearest size its model allows. Default: 1:1."
+        )
     )
     parser.add_argument(
         "--image_size", default=None,
@@ -1129,6 +1374,25 @@ def main() -> None:
             "valid with --manifest / --render-md / --list-backends."
         ),
     )
+    parser.add_argument(
+        "--gif-frames", type=int, choices=range(2, 17), default=None, metavar="N",
+        help=(
+            "Generate an animated GIF with 2-16 frames (only on a backend that supports GIF; the bedrock backend does not). "
+            "Single-image mode, including --reference-image edits."
+        ),
+    )
+    parser.add_argument(
+        "--gif-frame-ms", type=_positive_int_arg, default=None, metavar="MS",
+        help="GIF frame duration in milliseconds (positive integer; requires --gif-frames; default: 200).",
+    )
+    parser.add_argument(
+        "--background", choices=("auto", "opaque", "transparent"), default=None,
+        help=(
+            "Per-request background setting in single-image mode (only on a backend "
+            "that supports it; the bedrock backend does not). "
+            "For --manifest, set 'background' per item in JSON."
+        ),
+    )
 
     args = parser.parse_args()
 
@@ -1140,6 +1404,36 @@ def main() -> None:
             )
         except ValueError as exc:
             parser.error(str(exc))
+
+    if args.background is not None:
+        conflicting = [
+            name for name, val in (
+                ("--manifest", args.manifest),
+                ("--render-md", args.render_md),
+                ("--list-backends", args.list_backends),
+            ) if val
+        ]
+        if conflicting:
+            parser.error(
+                "--background is single-image mode only and cannot be "
+                f"combined with {', '.join(conflicting)}. Set 'background' per item in image_prompts.json."
+            )
+
+    if args.gif_frames is not None or args.gif_frame_ms is not None:
+        conflicting = [
+            name for name, val in (
+                ("--manifest", args.manifest),
+                ("--render-md", args.render_md),
+                ("--list-backends", args.list_backends),
+            ) if val
+        ]
+        if conflicting:
+            parser.error(
+                "--gif-frames / --gif-frame-ms are single-image mode only and cannot be "
+                f"combined with {', '.join(conflicting)}."
+            )
+        if args.gif_frames is None:
+            parser.error("--gif-frame-ms requires --gif-frames.")
 
     if args.reference_image is not None:
         # Reference editing is a single-image-only enhancement; keep it out of
@@ -1160,10 +1454,15 @@ def main() -> None:
             parser.error(
                 "--reference-image requires a prompt to use as the edit instruction."
             )
-        if not os.path.isfile(args.reference_image):
-            parser.error(
-                f"--reference-image file not found: {args.reference_image}"
+        from image_backends.backend_common import validate_reference_image
+
+        try:
+            validate_reference_image(
+                args.reference_image,
+                field_name="--reference-image",
             )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
 
     if args.list_backends:
         _print_backend_list()
@@ -1235,7 +1534,10 @@ def main() -> None:
             sys.exit(130)
         md_path = render_manifest_md_to_file(args.manifest, manifest)
         print(f"Rendered Markdown sidecar: {md_path}")
-        sys.exit(1 if failed else 0)
+        # A run stopped early (billing, rate limit) leaves retryable items without
+        # failing any; it must still exit non-zero.
+        unfinished = any(item["status"] in RETRYABLE_STATUSES for item in manifest["items"])
+        sys.exit(1 if failed or unfinished else 0)
 
     # Single-image mode. Backfill the historical default prompt only here, so
     # plain generation is byte-for-byte unchanged while edit mode still requires
@@ -1259,17 +1561,45 @@ def main() -> None:
             sys.exit(1)
         gen_kwargs["reference_image"] = args.reference_image
 
+    if args.gif_frames is not None:
+        if not getattr(backend, "SUPPORTS_GIF", False):
+            print(
+                f"Error: backend '{backend_name}' does not support GIF output "
+                "(--gif-frames). No currently supported backend does."
+            )
+            sys.exit(1)
+        gen_kwargs["gif_frames"] = args.gif_frames
+        if args.gif_frame_ms is not None:
+            gen_kwargs["gif_frame_ms"] = args.gif_frame_ms
+
+    if args.background is not None:
+        if not getattr(backend, "SUPPORTS_BACKGROUND", False):
+            print(
+                f"Error: backend '{backend_name}' does not support --background. "
+                "No currently supported backend does."
+            )
+            sys.exit(1)
+        if args.background == "transparent" and args.filename is not None:
+            ext = Path(args.filename).suffix.lower()
+            supports_gif = bool(getattr(backend, "SUPPORTS_GIF", False))
+            if ext in {".jpg", ".jpeg", ".bmp"} or (ext == ".gif" and not supports_gif):
+                allowed = ".png, .webp, or .gif (with --gif-frames)" if supports_gif else ".png or .webp"
+                parser.error(
+                    f"--background transparent requires a {allowed} filename "
+                    f"for backend '{backend_name}', got {args.filename!r}."
+                )
+        gen_kwargs["background"] = args.background
+
     try:
         backend.generate(**gen_kwargs)
-    except (ValueError, FileNotFoundError) as e:
-        print(f"Error: {e}")
-        sys.exit(1)
-    except RuntimeError as e:
-        print(f"Error: {e}")
-        sys.exit(1)
     except KeyboardInterrupt:
         print("\n\nInterrupted by user.")
         sys.exit(130)
+    except Exception as e:  # noqa: BLE001 — keep CLI errors concise without SDK tracebacks
+        from image_backends.backend_common import safe_print
+
+        safe_print(f"Error: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

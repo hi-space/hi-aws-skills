@@ -33,7 +33,8 @@ from slide_roster import discover_slide_svgs
 
 configure_utf8_stdio()
 
-HEADING_RE = re.compile(r'^(#{1,6})\s*(.+?)\s*$')
+# A Markdown heading needs a space after the hashes; "#1 revenue grew" is narration.
+HEADING_RE = re.compile(r'^ {0,3}(#{1,6})[ \t]+(.+?)\s*$')
 HR_RE = re.compile(r'^\s*[-*]{3,}\s*$')
 
 
@@ -153,7 +154,7 @@ def parse_total_md(
         return {}
 
     try:
-        with open(md_path, 'r', encoding='utf-8') as f:
+        with open(md_path, 'r', encoding='utf-8-sig') as f:
             content = f.read()
     except Exception as e:
         print(f"Error: Unable to read file {md_path}: {e}")
@@ -168,6 +169,12 @@ def parse_total_md(
     current_lines: list[str] = []
     unmatched_headings: list[str] = []
 
+    def finish_section() -> None:
+        if current_key is not None:
+            text = '\n'.join(current_lines).rstrip()
+            previous = notes.get(current_key, '')
+            notes[current_key] = '\n\n'.join(part for part in (previous, text) if part)
+
     lines = content.splitlines()
     for line in lines:
         m = HEADING_RE.match(line)
@@ -175,12 +182,7 @@ def parse_total_md(
             raw_title = m.group(2).strip()
             matched = match_title(raw_title, exact, norm_map, num_map, svg_stems)
             if matched:
-                if current_key is not None:
-                    text = '\n'.join(current_lines).strip()
-                    if current_key in notes and text:
-                        notes[current_key] = (notes[current_key].rstrip() + "\n\n" + text).strip()
-                    elif current_key not in notes:
-                        notes[current_key] = text
+                finish_section()
                 current_key = matched
                 current_lines = []
                 continue
@@ -188,15 +190,11 @@ def parse_total_md(
 
         if HR_RE.match(line):
             continue
-        if current_key is not None:
+        # Skip leading blank lines but keep indentation on the first content line.
+        if current_key is not None and (current_lines or line.strip()):
             current_lines.append(line)
 
-    if current_key is not None:
-        text = '\n'.join(current_lines).strip()
-        if current_key in notes and text:
-            notes[current_key] = (notes[current_key].rstrip() + "\n\n" + text).strip()
-        elif current_key not in notes:
-            notes[current_key] = text
+    finish_section()
 
     if verbose and unmatched_headings:
         print("\n[Notice] Found unmatched headings (ignored):")
@@ -358,6 +356,16 @@ Features:
 
     # Split notes
     success = split_notes(notes, output_dir, verbose)
+
+    # A renamed, dropped, or renumbered page leaves its old per-page file
+    # behind; nothing reads it now, but a page that returns to that stem would.
+    stale = sorted(
+        p.name for p in output_dir.glob('*.md')
+        if p.stem not in notes and extract_leading_number(p.stem) is not None
+    )
+    if stale:
+        print(f"[ADVISORY] {len(stale)} per-page notes file(s) match no current page; "
+              f"delete them if they are leftovers: {', '.join(stale)}")
 
     if success:
         if verbose:

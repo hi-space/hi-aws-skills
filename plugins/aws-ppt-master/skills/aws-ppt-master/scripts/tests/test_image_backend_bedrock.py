@@ -110,6 +110,28 @@ class BedrockBackendTests(unittest.TestCase):
         self.assertTrue(Path(path).is_file())
         self.assertEqual(self.client.invoke_model.call_count, 2)
 
+    def test_manifest_mode_hands_throttling_to_the_runner(self) -> None:
+        """Under defer_rate_limits the runner owns throttling: no backend retry."""
+        from image_backends import backend_common
+
+        self.client.invoke_model.side_effect = _ClientError("ThrottlingException")
+        backend_common.defer_rate_limits(True)
+        self.addCleanup(backend_common.defer_rate_limits, False)
+        with self.assertRaises(_ClientError) as raised:
+            self._generate()
+        self.assertEqual(self.client.invoke_model.call_count, 1)
+        self.assertTrue(backend_common.is_rate_limit_error(raised.exception))
+
+    def test_non_throttling_transient_error_still_retries_in_manifest_mode(self) -> None:
+        from image_backends import backend_common
+
+        ok = self.client.invoke_model.return_value
+        self.client.invoke_model.side_effect = [_ClientError("ModelTimeoutException"), ok]
+        backend_common.defer_rate_limits(True)
+        self.addCleanup(backend_common.defer_rate_limits, False)
+        self.assertTrue(Path(self._generate()).is_file())
+        self.assertEqual(self.client.invoke_model.call_count, 2)
+
     def test_access_denied_is_permanent_with_hint(self) -> None:
         self.client.invoke_model.side_effect = _ClientError("AccessDeniedException")
         with self.assertRaises(RuntimeError) as ctx:

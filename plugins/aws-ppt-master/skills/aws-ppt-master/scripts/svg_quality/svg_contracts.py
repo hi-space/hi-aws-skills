@@ -49,6 +49,7 @@ try:
         format_project_geometry_length as _format_project_geometry_length,
         format_project_image_aspect_ratio as _format_project_image_aspect_ratio,
         format_project_opacity as _format_project_opacity,
+        format_project_stroke_miterlimit as _format_project_stroke_miterlimit,
         font_px_to_hpt as _font_px_to_hpt,
         is_canonical_project_geometry_length as _is_canonical_project_geometry_length,
         is_project_opacity_default_form as _is_project_opacity_default_form,
@@ -68,6 +69,7 @@ try:
         parse_project_paint as _parse_project_paint,
         parse_project_stroke_dasharray as _parse_project_stroke_dasharray,
         parse_project_stroke_enum as _parse_project_stroke_enum,
+        parse_project_stroke_miterlimit as _parse_project_stroke_miterlimit,
         parse_svg_length as _parse_export_length,
         project_definition_errors as _project_definition_errors,
         project_filter_errors as _project_filter_errors,
@@ -90,6 +92,7 @@ except ImportError:
     _format_project_geometry_length = None
     _format_project_image_aspect_ratio = None
     _format_project_opacity = None
+    _format_project_stroke_miterlimit = None
     _font_px_to_hpt = None
     _is_canonical_project_geometry_length = None
     _is_project_opacity_default_form = None
@@ -109,6 +112,7 @@ except ImportError:
     _parse_project_paint = None
     _parse_project_stroke_dasharray = None
     _parse_project_stroke_enum = None
+    _parse_project_stroke_miterlimit = None
     _parse_export_length = None
     _project_definition_errors = None
     _project_filter_errors = None
@@ -182,7 +186,8 @@ _SUPPORTED_INLINE_STYLE_PROPERTIES = frozenset({
     "flood-opacity", "font-family", "font-size", "font-style", "font-weight",
     "height", "letter-spacing", "opacity", "r", "rx", "ry",
     "shape-rendering", "stop-color", "stop-opacity", "stroke",
-    "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "stroke-opacity",
+    "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+    "stroke-opacity",
     "stroke-width", "text-anchor", "text-decoration", "vector-effect",
     "visibility", "width", "x", "y",
 })
@@ -203,6 +208,11 @@ def check_forbidden_elements(
     content_lower = content.lower()
     elems = list(root.iter())
     local_names = {_local_name(elem).lower() for elem in elems}
+    # Parsed attribute names, not raw text: "data-class" or a <text> reading
+    # "class=Customer" / "onload=init" is not an attribute.
+    attr_names = {
+        name.rsplit("}", 1)[-1].lower() for elem in elems for name in elem.attrib
+    }
 
     # ============================================================
     # Forbidden elements blocklist - PPT incompatible
@@ -211,12 +221,12 @@ def check_forbidden_elements(
     # Style system
     if 'style' in local_names:
         result['errors'].append("Detected forbidden <style> element (use inline attributes instead)")
-    if re.search(r'\bclass\s*=', content):
+    if 'class' in attr_names:
         result['errors'].append("Detected forbidden class attribute (use inline styles instead)")
     # id attribute: only report error when <style> also exists (id is harmful only with CSS selectors)
     # id inside <defs> for linearGradient/filter etc. is required, Inkscape also auto-adds id to elements,
     # standalone id attributes have no impact on PPT export
-    if 'style' in local_names and re.search(r'\bid\s*=', content):
+    if 'style' in local_names and 'id' in attr_names:
         result['errors'].append(
             "Detected id attribute used with <style> (CSS selectors forbidden, use inline styles instead)"
         )
@@ -224,7 +234,12 @@ def check_forbidden_elements(
         result['errors'].append("Detected forbidden xml-stylesheet (external CSS references forbidden)")
     if re.search(r'<link[^>]*rel\s*=\s*["\']stylesheet["\']', content_lower):
         result['errors'].append("Detected forbidden <link rel=\"stylesheet\"> (external CSS references forbidden)")
-    if re.search(r'@import\s+', content_lower):
+    # CSS only: a code slide whose visible text shows "@import url(...)" is fine.
+    css_text = " ".join(
+        "".join(elem.itertext()) if _local_name(elem).lower() == "style" else elem.get("style", "")
+        for elem in elems
+    )
+    if re.search(r'@import\s+', css_text.lower()):
         result['errors'].append("Detected forbidden @import (external CSS references forbidden)")
     if _validate_inline_geometry_properties is None:
         result['warnings'].append(
@@ -271,7 +286,7 @@ def check_forbidden_elements(
         result['errors'].append("Detected forbidden SMIL animation element <set> (SVG animations are not exported)")
     if 'script' in local_names:
         result['errors'].append("Detected forbidden <script> element (scripts and event handlers forbidden)")
-    if re.search(r'\bon\w+\s*=', content):  # onclick, onload etc.
+    if any(re.fullmatch(r'on\w+', name) for name in attr_names):  # onclick, onload etc.
         result['errors'].append("Detected forbidden event attributes (e.g., onclick, onload)")
 
     # Other discouraged elements
@@ -665,7 +680,7 @@ def check_filter_effects(root: ET.Element, result: Dict) -> None:
             "will still validate shadow/glow filters."
         )
         return
-    result['errors'].extend(_project_filter_errors(root))
+    result['errors'].extend(_project_filter_errors(root, warnings=result['warnings']))
 
 
 def check_imported_effect_status(
@@ -771,12 +786,14 @@ def check_stroke_style_values(
     """Reject invalid line styles and advise project-canonical spellings."""
     helpers = (
         _format_project_geometry_length,
+        _format_project_stroke_miterlimit,
         _is_canonical_project_geometry_length,
         _iter_project_stroke_styles,
         _noncanonical_stroke_dash_numbers,
         _parse_project_geometry_length,
         _parse_project_stroke_dasharray,
         _parse_project_stroke_enum,
+        _parse_project_stroke_miterlimit,
         _project_stroke_style_errors,
     )
     if any(helper is None for helper in helpers):
@@ -835,6 +852,14 @@ def check_stroke_style_values(
             if not _is_canonical_project_geometry_length(raw):
                 normalized = _format_project_geometry_length(value)
                 reason = 'use the unitless px spelling'
+        elif attribute == 'stroke-miterlimit':
+            try:
+                value = _parse_project_stroke_miterlimit(raw)
+            except ValueError:
+                continue
+            if raw != raw.strip():
+                normalized = _format_project_stroke_miterlimit(value)
+                reason = 'remove surrounding whitespace'
         else:
             try:
                 value = _parse_project_stroke_enum(attribute, raw)

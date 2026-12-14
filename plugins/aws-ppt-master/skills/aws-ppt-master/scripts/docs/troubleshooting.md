@@ -79,6 +79,7 @@ pip install -r requirements.txt
 
 Important optional packages:
 - `python-pptx` for PPTX export
+- `boto3` for the Bedrock image generation backend
 - `Pillow` for image utilities
 - `PyMuPDF` for PDF conversion (AGPL-3.0; only needed for PDF sources, see conversion.md)
 - `boto3` for the Bedrock image generation backend

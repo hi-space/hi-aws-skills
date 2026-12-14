@@ -27,6 +27,7 @@ from pptx_animations import (
     normalize_animation_effect_request,
     normalize_animation_trigger,
 )
+from pptx_sounds import validate_sound_payload
 from pptx_transitions import (
     normalize_transition_effect,
     normalize_transition_effect_request,
@@ -34,7 +35,7 @@ from pptx_transitions import (
 )
 from slide_roster import discover_slide_svgs
 
-from .drawingml.utils import SVG_NS
+from .drawingml.utils import SVG_NS, XLINK_NS
 from .pptx_package.narration import AUDIO_CONTENT_TYPES
 from .semantic_markers import is_static_page_frame
 
@@ -90,6 +91,8 @@ class GroupTarget:
     structurally_static: bool = False
     has_hyperlink: bool = False
     hidden_reason: str | None = None
+    placeholder: str | None = None
+    on_structured_page: bool = False
 
 
 @dataclass(frozen=True)
@@ -198,7 +201,9 @@ def scan_root_primitives(svg_path: Path) -> dict[str, str]:
     """Return id -> description for visible direct-root non-group elements."""
     root = ET.parse(str(svg_path)).getroot()
     primitives: dict[str, str] = {}
-    for child in root:
+    for raw_child in root:
+        child = effective_top_level(raw_child)
+        wrapped_by_anchor = child is not raw_child
         tag = _tag_name(child)
         if tag in _NON_VISUAL_TAGS or tag == 'g':
             continue
@@ -213,6 +218,39 @@ def scan_root_primitives(svg_path: Path) -> dict[str, str]:
     return primitives
 
 
+_ANCHOR_OWN_ATTRIBUTES = frozenset((
+    'href',
+    f'{{{XLINK_NS}}}href',
+    'xlink:href',
+))
+
+
+def anchor_wrapped_group(elem: ET.Element) -> ET.Element | None:
+    """Return the single ``<g>`` a bare hyperlink anchor wraps, else ``None``.
+
+    ``<a href><g id>…</g></a>`` is the canonical whole-object link
+    (native-hyperlinks.md §2). The anchor carries only its target, so the
+    group inside is the page's real top-level unit: it stays the animation
+    anchor and the checker's grouping unit, and export attaches the click to
+    its leaves. An anchor with other attributes or several children is an
+    ordinary container.
+    """
+    if _tag_name(elem) != 'a':
+        return None
+    if any(attr not in _ANCHOR_OWN_ATTRIBUTES for attr in elem.attrib):
+        return None
+    visual = [child for child in elem if _tag_name(child) not in _NON_VISUAL_TAGS]
+    if len(visual) != 1 or _tag_name(visual[0]) != 'g':
+        return None
+    return visual[0]
+
+
+def effective_top_level(elem: ET.Element) -> ET.Element:
+    """Return the element a top-level scan should treat ``elem`` as."""
+    wrapped = anchor_wrapped_group(elem)
+    return elem if wrapped is None else wrapped
+
+
 def usable_animation_group_id(raw: str | None) -> str | None:
     """Return one nonblank SVG animation anchor verbatim, else ``None``."""
     return raw if raw and raw.strip() else None
@@ -222,6 +260,7 @@ def scan_svg_targets(
     svg_path: Path,
     *,
     include_hidden: bool = False,
+    for_playback: bool = False,
 ) -> tuple[list[GroupTarget], list[str]]:
     """Scan one SVG for top-level visible group ids and anonymous groups."""
     # The converter imports animation policy; defer this shared visibility scan.
@@ -234,7 +273,9 @@ def scan_svg_targets(
     visual_index = 0
     page_reference_size = _page_reference_size(root)
 
-    for child in root:
+    for raw_child in root:
+        child = effective_top_level(raw_child)
+        wrapped_by_anchor = child is not raw_child
         tag = _tag_name(child)
         if tag in _NON_VISUAL_TAGS:
             continue
@@ -268,8 +309,10 @@ def scan_svg_targets(
             chrome = semantic_static
         else:
             chrome = is_chrome_id(group_id)
+            # The scaffold can suggest an explicit title build. Playback
+            # excludes a chrome id until a sidecar names it.
             if (
-                chrome
+                not for_playback and chrome
                 and _names_title_block(group_id)
                 and _holds_page_title(child, page_reference_size)
             ):
@@ -282,10 +325,16 @@ def scan_svg_targets(
                 chrome=chrome,
                 structurally_static=structurally_static,
                 hidden_reason=hidden_reason,
-                has_hyperlink=any(
-                    _tag_name(descendant) == 'a'
-                    or descendant.get(SHAPE_HYPERLINK_ATTR) is not None
-                    for descendant in child.iter()
+                placeholder=placeholder,
+                on_structured_page=root.get('data-pptx-layout') is not None,
+                has_hyperlink=(
+                    wrapped_by_anchor
+                    or raw_child.get(SHAPE_HYPERLINK_ATTR) is not None
+                    or any(
+                        _tag_name(descendant) == 'a'
+                        or descendant.get(SHAPE_HYPERLINK_ATTR) is not None
+                        for descendant in child.iter()
+                    )
                 ),
             )
         )
@@ -318,20 +367,69 @@ def _require_unique_target_ids(
         raise ValueError(_duplicate_target_error(slide_name, duplicates))
 
 
+ROUNDTRIP_AUTHORING_DIR = 'authoring-svg-flat'
+ROUNDTRIP_PAGE_PLAN = 'page_plan.json'
+
+
+def resolve_slide_svg_files(project_path: Path) -> tuple[list[Path], str | None]:
+    """Return the project's slide SVGs in output order, or an error message.
+
+    A Generate project keeps its roster in ``svg_output/``. A round-trip
+    workspace keeps it in ``authoring-svg-flat/``; when ``page_plan.json``
+    exists its ``pages`` order is the output roster (each entry's ``svg``
+    name, else the source page's ``slide_NN.svg``), which is the roster the
+    round-trip exporter reads the sidecar against. A plan the exporter would
+    reject falls back to the authoring files in filename order.
+    """
+    svg_dir = project_path / 'svg_output'
+    if svg_dir.is_dir():
+        return discover_slide_svgs(svg_dir), None
+    authoring_dir = project_path / ROUNDTRIP_AUTHORING_DIR
+    if not authoring_dir.is_dir():
+        return [], f'svg_output directory not found: {svg_dir}'
+    files = discover_slide_svgs(authoring_dir)
+    plan_path = project_path / ROUNDTRIP_PAGE_PLAN
+    if not plan_path.is_file():
+        return files, None
+    by_source: dict[int, Path] = {}
+    for path in files:
+        match = re.fullmatch(r'slide_(\d+)', path.stem)
+        if match:
+            by_source[int(match.group(1))] = path
+    try:
+        pages = json.loads(plan_path.read_text(encoding='utf-8')).get('pages')
+    except (OSError, ValueError, AttributeError):
+        return files, None
+    if not isinstance(pages, list):
+        return files, None
+    ordered: list[Path] = []
+    for raw in pages:
+        if not isinstance(raw, dict):
+            return files, None
+        svg_name = raw.get('svg')
+        if isinstance(svg_name, str) and svg_name:
+            path = authoring_dir / svg_name
+        else:
+            path = by_source.get(raw.get('source_slide'))
+        if path is None or not path.is_file():
+            return files, None
+        ordered.append(path)
+    return (ordered or files), None
+
+
 def scan_project_targets(
     project_path: Path,
     *,
     svg_files: list[Path] | None = None,
     include_hidden: bool = False,
 ) -> tuple[dict[str, list[GroupTarget]], list[str]]:
-    """Scan selected SVG files, defaulting to ``svg_output/*.svg``."""
+    """Scan selected SVG files, defaulting to the project's slide roster."""
     targets_by_slide: dict[str, list[GroupTarget]] = {}
     anonymous_groups: list[str] = []
     if svg_files is None:
-        svg_dir = project_path / 'svg_output'
-        if not svg_dir.is_dir():
-            return targets_by_slide, [f'svg_output directory not found: {svg_dir}']
-        svg_files = discover_slide_svgs(svg_dir)
+        svg_files, error = resolve_slide_svg_files(project_path)
+        if error is not None:
+            return targets_by_slide, [error]
 
     for svg_path in svg_files:
         targets, anonymous = scan_svg_targets(svg_path, include_hidden=include_hidden)
@@ -440,6 +538,53 @@ def animation_group_effect_entries(
             )
         entries.append((effect_path, effect_cfg))
     return tuple(entries)
+
+
+@dataclass(frozen=True)
+class AnimationEffectRow:
+    """One active sidecar row and its source address in export order."""
+
+    group_id: str
+    source_index: int
+    index: int | None
+    path: str
+    config: dict[str, Any]
+    effect: str
+
+
+def ordered_animation_effects(
+    group_ids: list[str],
+    slide_name: str,
+    groups: dict[str, Any],
+    slide_effect: str | None,
+) -> list[AnimationEffectRow]:
+    """Order rows by explicit or inherited order, then SVG and effect order."""
+    ordered: list[tuple[int, AnimationEffectRow]] = []
+    inherited_order = 0
+    for source_index, group_id in enumerate(group_ids):
+        group = groups.get(group_id, {})
+        if not isinstance(group, dict):
+            raise ValueError(f'animations.json group "{group_id}" must be an object')
+        path = (
+            f'slides[{json.dumps(slide_name, ensure_ascii=False)}]'
+            f'.groups[{json.dumps(group_id, ensure_ascii=False)}]'
+        )
+        entries = animation_group_effect_entries(group, path=path)
+        # Unnumbered groups follow earlier numbered groups. An SVG index can
+        # collide with the author's order and put a heading behind its body.
+        for effect_path, cfg in entries:
+            if 'order' in cfg:
+                order = cfg['order']
+                if isinstance(order, bool) or not isinstance(order, int) or order <= 0:
+                    raise ValueError(f'animations.json {effect_path}.order must be a positive integer')
+                inherited_order = max(inherited_order, order)
+        for index, (effect_path, cfg) in enumerate(entries):
+            effect = normalize_animation_effect(cfg.get('effect', slide_effect))
+            if effect is not None:
+                ordered.append((cfg.get('order', inherited_order), AnimationEffectRow(
+                    group_id, source_index, index if 'effects' in group else None, effect_path, cfg, effect,
+                )))
+    return [row for _, row in sorted(ordered, key=lambda item: item[0])]
 
 
 def _animation_parameter_errors(
@@ -958,6 +1103,15 @@ def resolve_morph_pairs(
     return tuple(pairs)
 
 
+def morph_group_overrides(pairs: tuple[MorphPair, ...]) -> dict[str, set[str]]:
+    """Include both Morph endpoints in the converter's addressable group set."""
+    overrides: dict[str, set[str]] = {}
+    for pair in pairs:
+        overrides.setdefault(pair.source_slide, set()).add(pair.source_group_id)
+        overrides.setdefault(pair.destination_slide, set()).add(pair.destination_group_id)
+    return overrides
+
+
 def validate_animation_config_errors(config: dict[str, Any]) -> list[str]:
     """Return fatal object-animation errors that must block export."""
     errors = _unknown_field_errors(
@@ -1377,9 +1531,19 @@ def _declared_animation_sounds(
     return tuple(sounds)
 
 
+def _sound_payload_errors(path: Path, label: str) -> list[str]:
+    try:
+        validate_sound_payload(path.read_bytes(), path.suffix)
+    except (OSError, ValueError) as exc:
+        return [f'animations.json {label} invalid sound {path}: {exc}']
+    return []
+
+
 def _animation_sound_path_errors(
     project_path: Path,
     config: dict[str, Any],
+    *,
+    check_payload: bool = True,
 ) -> list[str]:
     """Validate declared animation sound files against the project root."""
     errors: list[str] = []
@@ -1405,6 +1569,8 @@ def _animation_sound_path_errors(
                 f'animations.json {label} sound path is not a regular file: '
                 f'{sound_path}'
             )
+        elif check_payload:
+            errors.extend(_sound_payload_errors(sound_path, label))
     return errors
 
 
@@ -1442,6 +1608,8 @@ def _declared_transition_sounds(
 def _transition_sound_path_errors(
     project_path: Path,
     config: dict[str, Any],
+    *,
+    check_payload: bool = True,
 ) -> list[str]:
     """Validate transition sounds as project-contained WAV files."""
     errors: list[str] = []
@@ -1476,7 +1644,30 @@ def _transition_sound_path_errors(
                 f'animations.json {label} sound path is not a regular file: '
                 f'{resolved_path}'
             )
+        elif check_payload:
+            errors.extend(_sound_payload_errors(resolved_path, label))
     return errors
+
+
+def _unreachable_entrances(rows: list[AnimationEffectRow]) -> list[str]:
+    """Find initially hidden groups whose only controllers are also hidden."""
+    first_seen: set[str] = set()
+    controllers: dict[str, set[str | None]] = {}
+    for row in rows:
+        entrance = row.effect in ANIMATION_MODES or ANIMATIONS[row.effect]['category'] == 'entrance'
+        if row.group_id not in first_seen:
+            first_seen.add(row.group_id)
+            if entrance:
+                controllers[row.group_id] = set()
+        if entrance and row.group_id in controllers:
+            trigger = row.config.get('trigger_shape')
+            controllers[row.group_id].add(trigger if isinstance(trigger, str) else None)
+
+    # An ordinary entrance or any reachable controller breaks the dependency.
+    hidden = set(controllers)
+    while reachable := {group for group in hidden if controllers[group] - hidden}:
+        hidden -= reachable
+    return sorted(hidden)
 
 
 def validate_animation_config(
@@ -1499,8 +1690,9 @@ def validate_animation_config(
     if not config:
         return []
 
-    warnings = _animation_sound_path_errors(project_path, config)
-    warnings.extend(_transition_sound_path_errors(project_path, config))
+    authored = not (project_path / ROUNDTRIP_AUTHORING_DIR).is_dir()
+    warnings = _animation_sound_path_errors(project_path, config, check_payload=authored)
+    warnings.extend(_transition_sound_path_errors(project_path, config, check_payload=authored))
     targets_by_slide, anonymous_groups = scan_project_targets(
         project_path,
         svg_files=svg_files,
@@ -1613,6 +1805,23 @@ def validate_animation_config(
                     or not trigger_shape.strip()
                 ):
                     continue
+                resolved_trigger_effect = normalize_animation_effect(
+                    effect_cfg.get(
+                        'effect',
+                        slide_animation.get('effect', 'none'),
+                    ),
+                    allow_none=True,
+                    allow_modes=True,
+                )
+                if (
+                    resolved_trigger_effect is None
+                    and effect_cfg.get('effect') != 'none'
+                ):
+                    warnings.append(
+                        f'animations.json {effect_path}.trigger_shape '
+                        'requires an explicit or inherited animation effect '
+                        '(currently resolves to "none")'
+                    )
                 if trigger_shape in ambiguous_ids:
                     warnings.append(
                         f'animations.json {effect_path}.trigger_shape '
@@ -1644,6 +1853,23 @@ def validate_animation_config(
                         'use an ordinary animation or a separate trigger'
                     )
 
+        if authored and groups:
+            try:
+                rows = ordered_animation_effects(
+                    [target.group_id for target in slide_targets if target.group_id in groups],
+                    slide_name, groups, slide_animation.get('effect'),
+                )
+            except ValueError as exc:
+                warnings.append(str(exc))
+                continue
+            unreachable = _unreachable_entrances(rows)
+            if unreachable:
+                warnings.append(
+                    f'animations.json slide "{slide_name}" has an unreachable trigger_shape '
+                    f'entrance cycle affecting {", ".join(unreachable)}. '
+                    'Use an initially visible controller or a main-sequence entrance.'
+                )
+
     morph_pairs, morph_errors = _resolve_morph_pairs(
         list(targets_by_slide),
         config,
@@ -1653,8 +1879,7 @@ def validate_animation_config(
     if morph_pairs:
         scan_files = svg_files
         if scan_files is None:
-            svg_dir = project_path / 'svg_output'
-            scan_files = discover_slide_svgs(svg_dir) if svg_dir.is_dir() else []
+            scan_files, _error = resolve_slide_svg_files(project_path)
         for svg_path in scan_files:
             root_primitives_by_slide[svg_path.stem] = scan_root_primitives(svg_path)
     for pair in morph_pairs:
@@ -1687,7 +1912,40 @@ def validate_animation_config(
                     'animations.json Morph references structural group: '
                     f'{slide_name}/{group_id}'
                 )
+            elif (
+                target.placeholder is not None
+                and target.on_structured_page
+                and _lock_structure_mode(project_path) != 'flat'
+            ):
+                warnings.append(
+                    f'animations.json Morph endpoint {slide_name}/{group_id} '
+                    f'is the placeholder slot {target.placeholder!r}: structured '
+                    'export rewrites a slot into a layout placeholder, so it '
+                    'cannot carry a Morph name; pair a Slide-local group instead'
+                )
     return list(dict.fromkeys(warnings))
+
+
+def _lock_structure_mode(project_path: Path) -> str | None:
+    """Return ``spec_lock.md``'s ``pptx_structure.mode``, or None without one."""
+    lock_path = project_path / 'spec_lock.md'
+    try:
+        text = lock_path.read_text(encoding='utf-8-sig')
+    except OSError:
+        return None
+    section = re.search(
+        r'^##[ \t]+pptx_structure[ \t]*$(?P<body>.*?)(?=^##[ \t]|\Z)',
+        text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    if section is None:
+        return None
+    mode = re.search(
+        r'^-[ \t]+mode[ \t]*:[ \t]*([A-Za-z_-]+)',
+        section.group('body'),
+        flags=re.MULTILINE,
+    )
+    return mode.group(1).lower() if mode else None
 
 
 def build_scaffold(project_path: Path) -> dict[str, Any]:
@@ -1708,7 +1966,7 @@ def build_scaffold(project_path: Path) -> dict[str, Any]:
     animation_defaults = {
         'effect': 'none',
         'duration': 0.4,
-        'stagger': 0.5,
+        'stagger': 0.2,
         'trigger': 'after-previous',
     }
     targets_by_slide, _anonymous = scan_project_targets(project_path)
@@ -1721,11 +1979,6 @@ def build_scaffold(project_path: Path) -> dict[str, Any]:
                 continue
             groups[target.group_id] = {}
         slides[slide_name] = {
-            'transition': {
-                'effect': transition_defaults['effect'],
-                'duration': transition_defaults['duration'],
-            },
-            'animation': dict(animation_defaults),
             'groups': groups,
         }
     return {
@@ -1741,8 +1994,10 @@ def build_scaffold(project_path: Path) -> dict[str, Any]:
 def build_group_listing(project_path: Path) -> tuple[list[str], list[str]]:
     """Return one compact line per slide: ``<slide>: id1, id2, id3``.
 
-    Chrome groups are excluded — matches ``build_scaffold``'s policy so the
-    listing reflects exactly what an editor can override. Returns
+    Chrome groups are excluded from the main list — matches ``build_scaffold``'s
+    policy so the listing reflects ordinary overrides while surfacing explicit
+    chrome, structural layers, hidden groups, and hyperlink-bearing groups
+    (which cannot serve as ``trigger_shape`` click sources). Returns
     ``(lines, anonymous_warnings)``.
     """
     targets_by_slide, anonymous = scan_project_targets(project_path, include_hidden=True)
@@ -1750,7 +2005,21 @@ def build_group_listing(project_path: Path) -> tuple[list[str], list[str]]:
     for slide_name, targets in targets_by_slide.items():
         _require_unique_target_ids(slide_name, targets)
         ids = [t.group_id for t in targets if not t.chrome and not t.hidden_reason]
-        chrome_ids = [t.group_id for t in targets if t.chrome and not t.hidden_reason]
+        chrome_ids = [
+            t.group_id
+            for t in targets
+            if t.chrome and not t.structurally_static and not t.hidden_reason
+        ]
+        structural_ids = [
+            t.group_id
+            for t in targets
+            if t.structurally_static and not t.hidden_reason
+        ]
+        hyperlink_ids = [
+            t.group_id
+            for t in targets
+            if t.has_hyperlink and not t.structurally_static and not t.hidden_reason
+        ]
         hidden_ids = [t.group_id for t in targets if t.hidden_reason]
         if not ids:
             line = f'{slide_name}: (no animatable groups)'
@@ -1760,6 +2029,10 @@ def build_group_listing(project_path: Path) -> tuple[list[str], list[str]]:
             # Name what was dropped so an id like ``takeaway-rule`` is seen
             # as chrome-by-token rather than silently missing.
             line += f'  [chrome, animates only when named: {", ".join(chrome_ids)}]'
+        if structural_ids:
+            line += f'  [structural, never animatable: {", ".join(structural_ids)}]'
+        if hyperlink_ids:
+            line += f'  [hyperlink, not valid trigger_shape: {", ".join(hyperlink_ids)}]'
         if hidden_ids:
             line += f'  [hidden, not exported: {", ".join(hidden_ids)}]'
         lines.append(line)

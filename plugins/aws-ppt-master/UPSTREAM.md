@@ -1,7 +1,8 @@
 # Upstream
 
 - Source: https://github.com/hugohe3/ppt-master (MIT, Copyright (c) 2025-2026 Hugo He)
-- Forked at: commit 451c68148e326383651f6319ef6f91dd2932069d (skill version 6.3.2, 2026-09-12)
+- Based on: commit 956771fd2206b4ee111d7d2adac6555627f965d8 (skill version 7.0.0 plus two later commits, 2026-12-14)
+- First forked at: commit 451c68148e326383651f6319ef6f91dd2932069d (skill version 6.3.2, 2026-09-12); rebased onto the commit above in plugin 2.0.0
 - Skill directory renamed `skills/ppt-master` → `skills/aws-ppt-master`; all old `skills/ppt-master` path prefixes in docs rewritten.
 
 ## Removed
@@ -21,3 +22,27 @@
 ## Changed
 - Default typography: `Amazon Ember, Noto Sans KR` (fallback `Noto Sans, Noto Sans KR`) instead of the upstream Windows-stock default. Rule in `SKILL.md` (Repository Compatibility), `references/plan-core.md` §6.2, `references/strategist.md` §g.
 - `scripts/svg_to_pptx/drawingml/utils.py`: `PPT_SAFE_FONTS` gains `amazon ember`, `amazon ember display`, `amazon ember mono`, `noto sans`, `noto sans kr`, `noto serif kr` (no font-portability warning from export or `pptx_delivery_check.py`); Korean EA fallback in `_EA_DEFAULTS_BY_LANGUAGE` is `Noto Sans KR` / `Noto Serif KR` instead of `Malgun Gothic` / `Batang`. Tests: `scripts/tests/test_aws_font_defaults.py`.
+
+## Rebase onto 7.0.0 (plugin 2.0.0)
+
+How it was done: every file upstream changed and the fork had not touched was taken as is (160); files both sides changed were three-way merged (36 merged cleanly, 36 by hand); new upstream files were added (140). The sections above still describe the fork's delta; the items below are what changed in that delta.
+
+- Not taken from upstream: `references/ai-image-comparison/` (now WebP), `scripts/tts_backends/backend_openai.py`, and the tests for removed features (`test_image_backend_{gemini,openai,volcengine}.py`, `test_image_gen_gif.py`, `test_local_template_migration.py`, `test_openai_narration.py`, `test_video_sound_mix.py`, `test_animation_motion_contract.py`, `test_edit_native_batch_c.py`).
+- Upstream tests kept with narration- or OpenAI-only cases skipped: `test_animation_beat_timing.py`, `test_edit_native_batch_a.py`, `test_image_backend_common.py`, `test_image_gen_manifest.py` (mocked backend label `openai` → `bedrock`).
+- `scripts/image_backends/backend_bedrock.py`: passes the exception to `retry_delay(..., exc=exc)`, so a manifest run hands throttling to the runner (upstream's `defer_rate_limits` protocol) and a server Retry-After wins; throttle codes are `ThrottlingException`, `TooManyRequestsException`, `ServiceQuotaExceededException`. Tests added in `test_image_backend_bedrock.py`.
+- `scripts/image_gen.py`: the new upstream per-item options (`background`, `reference_image`, `gif_frames`) stay in the code; their error messages no longer name removed backends. The Bedrock backend supports none of them.
+- `workflows/profiles/image-to-pptx.md`: the reference-image path is the host's native editing only; `image_gen.py --reference-image` has no backend here.
+- Upstream's `scripts/image_ocr.py` and `scripts/image_layers.py` are included (local pixel tools; OCR needs the optional `rapidocr onnxruntime`).
+- Prompt files rewritten upstream (`SKILL.md`, `executor-base.md`, `strategist.md`, `plan-core.md`, `generate-pptx.md`, `quick-generate.md`, …) were taken from upstream and the fork's rules re-applied on top: plugin identity and no integrity gate, `copy-voice.md` in the Executor bundle and the notes rules, the `pptx_qa_check.py` layout and copy gate, the Amazon Ember / Noto Sans KR default stack, the explicit reading-mode choice with the `text`-mode detail rules, source-backed citation links, the `aws` icon library, and Bedrock-only image generation. Narration, video, web image search (`web` source, `Sourced` / `Needs-Selection` statuses), sponsors and `update_repo.py` references were removed again.
+- `templates/local/` (upstream 6.10.0 personal template library) lives inside the skill directory and is ignored by the repo `.gitignore`; a plugin reinstall replaces it.
+- `templates/icons/aws/`: upstream 6.9.0 now gives each embedded icon instance its own internal IDs, so the `id` stripping listed above is no longer what prevents collisions; the files were left as they are.
+
+Known test state after the rebase: 1501 passed, 19 skipped, 5 failed. The 5 are 4 IPv6 loopback cases in `test_local_server_security.py` (failing before the rebase too) and `test_source_resource_links.py::test_docx_body_and_table_links_round_trip_through_commonmark`, which fails the same way on unmodified upstream in this environment.
+
+## Clear-writing rules (plugin 2.0.0)
+
+Fork-only, re-apply after any upstream rebase:
+
+- `references/copy-voice.md` Rule 1b: a title, subtitle, section label, or card label ends in a noun or a number and still states the conclusion. Rule 4e: the source's figures, names, strength, and scope are kept as written, no paraphrase. Both are in the copy pass brief.
+- `references/modes/pyramid.md`: one fork note under "Assertion titles" pointing to Rule 1b.
+- `scripts/pptx_qa_check.py`: two copy warnings, "title written as a full sentence" and "approximated figure". Tests in `scripts/tests/test_pptx_qa_copy.py` (`TitleFormTests`, `ApproximationTests`).

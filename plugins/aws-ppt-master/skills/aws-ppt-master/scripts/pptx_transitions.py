@@ -31,6 +31,8 @@ from typing import Any, Iterable, Mapping, MutableMapping
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import quoteattr
 
+from pptx_sounds import validate_sound_payload
+
 try:
     from lxml import etree as LET
 except ImportError:
@@ -2133,21 +2135,27 @@ def _serialize_lxml_like(root: Any, source: str) -> str:
     return f"{declaration}\n{body}" if declaration else body
 
 
-def namespace_bindings(xml_data: str | bytes) -> dict[str, str]:
-    """Return source prefix bindings without changing the document."""
+def namespace_bindings(
+    xml_data: str | bytes, *, required: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Read prefix declarations and reject any that conflict with a required binding."""
     data = xml_data.encode("utf-8") if isinstance(xml_data, str) else xml_data
     bindings: dict[str, str] = {}
     for _event, (prefix, uri) in ET.iterparse(
         io.BytesIO(data),
         events=("start-ns",),
     ):
+        if required and prefix in required and required[prefix] != uri:
+            raise ValueError(f"Conflicting MCE namespace binding for {prefix!r}")
         bindings[prefix or ""] = uri
     return bindings
 
 
-def register_source_namespaces(xml_data: str | bytes) -> dict[str, str]:
+def register_source_namespaces(
+    xml_data: str | bytes, *, required: Mapping[str, str] | None = None,
+) -> dict[str, str]:
     """Register source prefixes before stdlib ElementTree re-serialization."""
-    bindings = namespace_bindings(xml_data)
+    bindings = namespace_bindings(xml_data, required=required)
     for prefix, uri in bindings.items():
         if prefix == "xml":
             continue
@@ -2165,12 +2173,50 @@ def parse_source_xml(xml_data: str | bytes) -> ET.Element:
     return ET.fromstring(data)
 
 
-def _required_mce_prefixes(root: Any) -> set[str]:
-    prefixes = set(str(root.get(_qn(MC_NS, "Ignorable")) or "").split())
-    for element in root.iter():
-        if element.tag == _qn(MC_NS, "Choice"):
-            prefixes.update(str(element.get("Requires") or "").split())
-    return {prefix for prefix in prefixes if prefix}
+def _mce_prefixes(element: Any) -> list[str]:
+    prefixes = (element.get(_qn(MC_NS, "Ignorable")) or "").split()
+    if element.tag == _qn(MC_NS, "Choice"):
+        prefixes.extend((element.get("Requires") or "").split())
+    return prefixes
+
+
+def parse_xml_with_mce_bindings(
+    path: Path,
+) -> tuple[ET.Element, dict[ET.Element, dict[str, str | None]]]:
+    """Parse generated XML and retain each MCE reference's in-scope binding."""
+    scopes: list[dict[str, str]] = [{}]
+    declarations: dict[str, str] = {}
+    bindings = {}
+    parser = ET.iterparse(path, events=("start-ns", "start", "end"))
+    for event, item in parser:
+        if event == "start-ns":
+            prefix, uri = item
+            declarations[prefix] = uri
+        elif event == "start":
+            scope = scopes[-1]
+            if declarations:
+                scope = {**scope, **declarations}
+                declarations.clear()
+            scopes.append(scope)
+            if prefixes := _mce_prefixes(item):
+                bindings[item] = {prefix: scope.get(prefix) for prefix in prefixes}
+        else:
+            scopes.pop()
+    return parser.root, bindings
+
+
+def merged_mce_bindings(
+    root: ET.Element, generated: dict[ET.Element, dict[str, str | None]],
+) -> dict[str, str]:
+    """Resolve only generated MCE references that survived the overlay."""
+    bindings: dict[str, str] = {}
+    for node in root.iter():
+        for prefix, uri in generated.get(node, {}).items():
+            if uri is None:
+                raise ValueError(f"MCE prefix {prefix!r} has no namespace binding in generated XML")
+            if bindings.setdefault(prefix, uri) != uri:
+                raise ValueError(f"Conflicting MCE namespace binding for {prefix!r} in generated XML")
+    return bindings
 
 
 def _inject_root_namespace_declarations(
@@ -2198,7 +2244,8 @@ def _inject_root_namespace_declarations(
             continue
         declarations.append(f" xmlns:{prefix}={quoteattr(uri)}")
     if declarations:
-        text = text[:root_end] + "".join(declarations) + text[root_end:]
+        insert_at = root_end - 1 if text[root_end - 1] == "/" else root_end
+        text = text[:insert_at] + "".join(declarations) + text[insert_at:]
     return text.encode("utf-8")
 
 
@@ -2213,10 +2260,10 @@ def validate_mce_prefixes(xml_data: str | bytes) -> list[str]:
         return [f"invalid XML: {exc}"]
 
     errors: list[str] = []
-    ignorable = str(root.get(_qn(MC_NS, "Ignorable")) or "").split()
-    for prefix in ignorable:
-        if prefix not in root.nsmap:
-            errors.append(f"mc:Ignorable prefix is not bound: {prefix}")
+    for element in root.iter():
+        for prefix in (element.get(_qn(MC_NS, "Ignorable")) or "").split():
+            if prefix not in element.nsmap:
+                errors.append(f"mc:Ignorable prefix is not bound: {prefix}")
     for choice in root.iter(_qn(MC_NS, "Choice")):
         for prefix in str(choice.get("Requires") or "").split():
             if prefix not in choice.nsmap:
@@ -2224,8 +2271,13 @@ def validate_mce_prefixes(xml_data: str | bytes) -> list[str]:
     return errors
 
 
-def serialize_source_xml(root: ET.Element, source_xml: str | bytes) -> bytes:
-    """Serialize stdlib XML while retaining MCE prefix bindings."""
+def serialize_source_xml(
+    root: ET.Element,
+    source_xml: str | bytes,
+    *,
+    additional_bindings: Mapping[str, str] | None = None,
+) -> bytes:
+    """Retain MCE bindings from the source and explicitly merged XML fragments."""
     expected_transition = (
         read_slide_transition(root)
         if root.tag == _qn(PML_NS, "sld")
@@ -2236,15 +2288,33 @@ def serialize_source_xml(root: ET.Element, source_xml: str | bytes) -> bytes:
         if isinstance(source_xml, str)
         else source_xml
     )
-    bindings = register_source_namespaces(source)
-    prefixes = _required_mce_prefixes(root)
+    prefixes = {prefix for element in root.iter() for prefix in _mce_prefixes(element)}
+    required = {
+        prefix: uri for prefix, uri in (additional_bindings or {}).items() if prefix in prefixes
+    }
+    bindings = register_source_namespaces(source, required=required)
     for prefix in prefixes:
-        namespace = TRANSITION_NAMESPACES.get(prefix)
+        namespace = required.get(prefix)
         if namespace is None:
-            continue
+            if prefix in bindings or prefix not in TRANSITION_NAMESPACES:
+                continue
+            namespace = TRANSITION_NAMESPACES[prefix]
         bindings[prefix] = namespace
-        ET.register_namespace(prefix, namespace)
+        if not re.fullmatch(r"ns\d+", prefix):
+            ET.register_namespace(prefix, namespace)
     serialized = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    reserved = {prefix for prefix in prefixes if re.fullmatch(r"ns\d+", prefix)}
+    if reserved:
+        emitted = namespace_bindings(serialized)
+        collisions = {p: emitted[p] for p in reserved if p in emitted and emitted[p] != bindings.get(p)}
+        for prefix, uri in collisions.items():
+            # ElementTree assigned this spelling to a QName. Leave it free for the MCE token.
+            alias = prefix + "_"
+            while alias in emitted or alias in bindings:
+                alias += "_"
+            ET.register_namespace(alias, uri)
+        if collisions:
+            serialized = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     serialized = _inject_root_namespace_declarations(
         serialized,
         bindings=bindings,
@@ -2523,6 +2593,8 @@ def _validate_transition_sound_package_parts(
     package_names: set[str],
     slide_part: str,
     slide_xml: bytes,
+    *,
+    check_payload: bool = True,
 ) -> list[str]:
     """Validate transition-sound relationships and embedded WAV targets."""
     errors: list[str] = []
@@ -2612,7 +2684,12 @@ def _validate_transition_sound_package_parts(
                 f"content type; found {content_type!r}"
             )
         payload = package.read(target_part)
-        if not (
+        if check_payload:
+            try:
+                validate_sound_payload(payload, ".wav")
+            except ValueError as exc:
+                errors.append(f"invalid transition sound {target_part}: {exc}")
+        elif not (
             len(payload) >= 12
             and payload[:4] in {b"RIFF", b"RF64"}
             and payload[8:12] == b"WAVE"
@@ -2628,6 +2705,7 @@ def validate_pptx_transition_package(
     pptx_path: Path,
     *,
     require_use_timings: bool = False,
+    check_sound_payloads: bool = True,
 ) -> dict[str, TransitionSummary]:
     """Read back and validate every slide transition in a written PPTX.
 
@@ -2672,6 +2750,7 @@ def validate_pptx_transition_package(
                         package_names,
                         slide_name,
                         slide_xml,
+                        check_payload=check_sound_payloads,
                     )
                 except Exception as exc:
                     errors.append(
@@ -3131,12 +3210,56 @@ def set_package_use_timings(
     _ensure_presentation_props_references(parts, props_part=props_part)
 
 
+def set_package_kiosk_show(parts: MutableMapping[str, bytes]) -> None:
+    """Make ppt/presProps.xml a looping kiosk show (browsed at a kiosk).
+
+    PowerPoint's "Browsed at a kiosk (full screen)" setting: the show loops
+    until Escape and ignores click and keyboard advance, so only timings and
+    hyperlinks move between slides — what a touch-screen guide or a signage
+    loop needs. `useTimings` is left as the timing pass set it.
+    """
+    rels_root = parse_source_xml(parts[PRESENTATION_RELS_PART])
+    existing_props_part = _presentation_props_part(rels_root)
+    props_part = existing_props_part or PRESENTATION_PROPS_PART
+    if props_part in parts:
+        source = parts[props_part]
+        root = parse_source_xml(source)
+    else:
+        if existing_props_part is not None:
+            raise ValueError(
+                f"presentation properties part is missing: {props_part}"
+            )
+        source = (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<p:presentationPr xmlns:p="{PML_NS}"/>'
+        ).encode("utf-8")
+        root = parse_source_xml(source)
+
+    show_properties = root.find(_qn(PML_NS, "showPr"))
+    if show_properties is None:
+        show_properties = ET.Element(_qn(PML_NS, "showPr"))
+        _insert_show_properties(root, show_properties)
+    show_properties.set("loop", "1")
+    # CT_ShowProperties opens with one of present / browse / kiosk.
+    for child in list(show_properties):
+        if child.tag in {_qn(PML_NS, kind) for kind in ("present", "browse", "kiosk")}:
+            show_properties.remove(child)
+    show_properties.insert(0, ET.Element(_qn(PML_NS, "kiosk")))
+    parts[props_part] = serialize_source_xml(root, source)
+    _ensure_presentation_props_references(parts, props_part=props_part)
+
+
 def set_directory_use_timings(
     extract_dir: Path,
     *,
-    enabled: bool = True,
+    enabled: bool | None = True,
+    kiosk: bool = False,
 ) -> None:
-    """Set presentation timing playback in an extracted PPTX directory."""
+    """Set presentation timing playback (and optionally kiosk looping) in an extracted PPTX directory.
+
+    ``enabled=None`` leaves ``useTimings`` untouched so a kiosk show can be
+    written without claiming timed advance.
+    """
     part_names = {
         PRESENTATION_RELS_PART,
         CONTENT_TYPES_PART,
@@ -3150,7 +3273,10 @@ def set_directory_use_timings(
         name: (extract_dir / name).read_bytes()
         for name in part_names
     }
-    set_package_use_timings(parts, enabled=enabled)
+    if enabled is not None:
+        set_package_use_timings(parts, enabled=enabled)
+    if kiosk:
+        set_package_kiosk_show(parts)
     for name, payload in parts.items():
         path = extract_dir / name
         path.parent.mkdir(parents=True, exist_ok=True)

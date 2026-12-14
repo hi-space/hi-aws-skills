@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -21,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
 from xml.sax.saxutils import escape, quoteattr
 
 from pptx import Presentation
@@ -42,7 +44,10 @@ from pptx_transitions import (
     NATIVE_TRANSITIONS,
     apply_slide_motion_xml,
     create_transition_xml,
+    merged_mce_bindings,
     normalize_transition_effect_request,
+    parse_xml_with_mce_bindings,
+    read_slide_transition_xml,
     serialize_source_xml,
     set_directory_use_timings,
     transition_carriers,
@@ -53,6 +58,7 @@ from pptx_transitions import (
 )
 from pptx_animations import (
     ANIMATION_TIMING_OPTION_FIELDS,
+    after_effect_requires_click,
     animation_seconds_to_milliseconds,
     create_sequence_timing_xml,
     normalize_animation_effect,
@@ -70,16 +76,19 @@ from pptx_opc_validation import (
 )
 from pptx_workspace import WorkspaceResourceSpec
 from pptx_ooxml.clone import clone_presentation_slides
-from pptx_ooxml.package import prune_unreferenced_directory_parts
+from pptx_ooxml.package import PackagePartRegistry, prune_unreferenced_directory_parts
 from language_tags import language_uses_rtl, office_language_tag
 from hyperlink_contract import (
     HYPERLINK_REL_TYPE,
+    SLIDE_JUMP_ACTION,
     trigger_shape_hyperlink_errors,
 )
 
 from ..animation_config import (
     MorphPair,
     animation_group_effect_entries,
+    morph_group_overrides,
+    ordered_animation_effects,
     resolve_morph_pairs,
     resolve_slide_animation_config,
 )
@@ -129,6 +138,7 @@ from .narration import (
     narration_lead_in_seconds,
     next_shape_id,
     probe_audio_duration,
+    remove_narration,
 )
 from .slide_xml import (
     create_slide_xml_with_svg, create_slide_rels_xml,
@@ -249,6 +259,9 @@ class RoundtripSlidePatch:
     transition_replaced: bool
     animation_changed: bool
     notes_changed: bool
+    advance_changed: bool = False
+    # Shared with this page's authoring-report document.
+    warnings: list[dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -603,11 +616,94 @@ def _set_shape_name(elem: ET.Element, name: str) -> None:
     )
 
 
+def _roundtrip_morph_shape_ids(svg_path: Path, group_ids: set[str]) -> dict[tuple[str, str], int]:
+    """Resolve preserved endpoints from imported identity, never SVG id spelling."""
+    if not group_ids:
+        return {}
+    root = ET.parse(svg_path).getroot()
+    result: dict[tuple[str, str], int] = {}
+    for group_id in sorted(group_ids):
+        groups = [node for node in root if node.tag == '{http://www.w3.org/2000/svg}g'
+                  and node.get('id') == group_id]
+        shape_id = groups[0].get('data-pptx-shape-id', '') if len(groups) == 1 else ''
+        if (not shape_id.isdecimal()
+                or groups[0].get('data-pptx-shape-scope') != 'slide'):
+            raise TemplateStructureError(
+                f'Morph target "{svg_path.stem}/{group_id}" has no unique imported '
+                'Slide-local shape identity; edit this endpoint page as well, or '
+                'pair groups on two edited pages'
+            )
+        result[(svg_path.stem, group_id)] = int(shape_id)
+    return result
+
+
+_XML_START_TAG_RE = re.compile(r'''<(?:"[^"]*"|'[^']*'|[^'">])*>''')
+_XML_ATTRIBUTE_RE = re.compile(r'''\s+([^\s=/>]+)\s*=\s*(["'])(.*?)\2''', re.DOTALL)
+
+
+def _patch_morph_name_bytes(
+    source: bytes,
+    assignments: dict[str, tuple[str, str]],
+    slide_number: int,
+) -> bytes:
+    """Replace only cNvPr name values, retaining all other source XML bytes."""
+    parser = expat.ParserCreate(namespace_separator='}')
+    offsets: dict[str, list[tuple[int, str | None]]] = {}
+    encoding = 'utf-8'
+
+    def declaration(_version: str, declared_encoding: str | None, _standalone: int) -> None:
+        nonlocal encoding
+        encoding = declared_encoding or encoding
+
+    def start(name: str, attributes: dict[str, str]) -> None:
+        shape_id = attributes.get('id')
+        if name == f'{PML_NS}}}cNvPr' and shape_id in assignments:
+            offsets.setdefault(shape_id, []).append((parser.CurrentByteIndex, attributes.get('name')))
+
+    parser.XmlDeclHandler = declaration
+    parser.StartElementHandler = start
+    parser.Parse(source, True)
+    # Byte offsets come from Expat; encode individual spans without a BOM.
+    if source.startswith((b'\xff\xfe', b'<\x00')):
+        encoding = 'utf-16-le'
+    elif source.startswith((b'\xfe\xff', b'\x00<')):
+        encoding = 'utf-16-be'
+    replacements: list[tuple[int, int, bytes]] = []
+    for shape_id, (name, group_id) in assignments.items():
+        locations = offsets.get(shape_id, [])
+        error = (
+            f'Morph target "{group_id}" on slide {slide_number} cannot patch '
+            f'cNvPr@name for source shape {shape_id} without rewriting XML; '
+            'edit this endpoint page as well, or pair groups on two edited pages'
+        )
+        if len(locations) != 1:
+            raise TemplateStructureError(error)
+        offset, existing_name = locations[0]
+        if existing_name == name:
+            continue
+        tag = _XML_START_TAG_RE.match(source[offset:].decode(encoding))
+        attribute = next(
+            (match for match in _XML_ATTRIBUTE_RE.finditer(tag.group()) if match[1] == 'name'),
+            None,
+        ) if tag is not None else None
+        if attribute is None:
+            raise TemplateStructureError(error)
+        start_offset = offset + len(tag.group()[:attribute.start(3)].encode(encoding))
+        end_offset = offset + len(tag.group()[:attribute.end(3)].encode(encoding))
+        escaped = escape(name, {'"': '&quot;', "'": '&apos;'})
+        replacements.append((start_offset, end_offset, escaped.encode(encoding, errors='xmlcharrefreplace')))
+    for start_offset, end_offset, value in sorted(replacements, reverse=True):
+        source = source[:start_offset] + value + source[end_offset:]
+    return source
+
+
 def _apply_morph_shape_names(
     extract_dir: Path,
     pairs: tuple[MorphPair, ...],
     slide_numbers: dict[str, int],
     shape_ids: dict[tuple[str, str], int],
+    *,
+    preserved_slides: set[int],
 ) -> dict[int, dict[str, str]]:
     """Write forced-Morph names after all structure transformations finish."""
     assignments: dict[int, dict[str, tuple[str, str]]] = {}
@@ -618,14 +714,21 @@ def _apply_morph_shape_names(
             (pair.destination_slide, pair.destination_group_id),
         ):
             slide_number = slide_numbers[slide_name]
-            shape_id = str(shape_ids[(slide_name, group_id)])
+            resolved_id = shape_ids.get((slide_name, group_id))
+            if resolved_id is None:
+                raise TemplateStructureError(
+                    f'Morph target "{slide_name}/{group_id}" has no exported '
+                    'Slide-local shape identity; edit this endpoint page as well, '
+                    'or pair groups on two edited pages'
+                )
+            shape_id = str(resolved_id)
             slide_assignments = assignments.setdefault(slide_number, {})
             previous = slide_assignments.setdefault(
                 shape_id,
                 (pair.shape_name, group_id),
             )
             if previous[0] != pair.shape_name:
-                raise RuntimeError(
+                raise TemplateStructureError(
                     f'Morph target "{slide_name}/{group_id}" resolves to shape '
                     f'{shape_id} with conflicting names "{previous[0]}" and '
                     f'"{pair.shape_name}"'
@@ -633,7 +736,7 @@ def _apply_morph_shape_names(
             slide_names = names_by_slide.setdefault(slide_number, {})
             previous_group = slide_names.setdefault(pair.shape_name, group_id)
             if previous_group != group_id:
-                raise RuntimeError(
+                raise TemplateStructureError(
                     f'Morph name "{pair.shape_name}" maps to multiple objects '
                     f'on slide "{slide_name}"'
                 )
@@ -658,7 +761,7 @@ def _apply_morph_shape_names(
                 c_nv_pr.get("name") if c_nv_pr is not None else None
             )
             if existing_name in desired_names:
-                raise RuntimeError(
+                raise TemplateStructureError(
                     f'Morph name "{existing_name}" already belongs to an '
                     f'unmapped object on slide {slide_number}'
                 )
@@ -666,13 +769,18 @@ def _apply_morph_shape_names(
         for shape_id, (shape_name, group_id) in slide_assignments.items():
             shape = top_level_shapes.get(shape_id)
             if shape is None:
-                raise RuntimeError(
+                raise TemplateStructureError(
                     f'Morph target "{group_id}" no longer resolves to a '
                     f'Slide-local shape on slide {slide_number}'
                 )
             _set_shape_name(shape, shape_name)
             trace_names.setdefault(slide_number, {})[group_id] = shape_name
-        _write_xml_tree(slide_path, tree)
+        if slide_number in preserved_slides:
+            slide_path.write_bytes(_patch_morph_name_bytes(
+                slide_path.read_bytes(), slide_assignments, slide_number,
+            ))
+        else:
+            _write_xml_tree(slide_path, tree)
     return trace_names
 
 
@@ -1060,7 +1168,7 @@ def _restore_roundtrip_nested_source_shapes(
     source_shapes: dict[str, ET.Element],
     restore_ids: set[str],
     traced_ids: dict[str, list[str]],
-) -> None:
+) -> list[ET.Element]:
     """Replace converter-safe nested placeholders with exact source shapes."""
     locations: dict[str, tuple[ET.Element, ET.Element]] = {}
 
@@ -1083,6 +1191,7 @@ def _restore_roundtrip_nested_source_shapes(
         if node.tag == f"{{{PML_NS}}}grpSp":
             index_children(node)
 
+    restored_nodes: list[ET.Element] = []
     for source_id in sorted(restore_ids, key=_roundtrip_shape_sort_key):
         candidate_ids = {source_id}
         candidate_ids.update(traced_ids.get(f"shape-{source_id}", []))
@@ -1107,6 +1216,8 @@ def _restore_roundtrip_nested_source_shapes(
         position = list(parent).index(placeholder)
         parent.remove(placeholder)
         parent.insert(position, clone)
+        restored_nodes.append(clone)
+    return restored_nodes
 
 
 def _roundtrip_shape_sort_key(value: str) -> tuple[int, int | str]:
@@ -1208,9 +1319,12 @@ def _replace_roundtrip_motion(
     transition_changed: bool,
     transition_replaced: bool,
     animation_changed: bool,
+    advance_changed: bool = True,
 ) -> None:
     """Replace only explicitly changed transition and animation state."""
     if transition_changed and transition_replaced:
+        if not advance_changed:
+            _replace_roundtrip_transition_advance(generated_root, source_root)
         generated_carriers = transition_carriers(generated_root)
         if len(generated_carriers) > 1:
             raise TemplateStructureError(
@@ -1219,9 +1333,6 @@ def _replace_roundtrip_motion(
         for carrier in transition_carriers(source_root):
             source_root.remove(carrier)
         if generated_carriers:
-            clone = ET.fromstring(
-                ET.tostring(generated_carriers[0], encoding="utf-8")
-            )
             children = list(source_root)
             insert_at = next(
                 (
@@ -1234,7 +1345,7 @@ def _replace_roundtrip_motion(
                 ),
                 len(children),
             )
-            source_root.insert(insert_at, clone)
+            source_root.insert(insert_at, generated_carriers[0])
     elif transition_changed:
         _replace_roundtrip_transition_advance(source_root, generated_root)
 
@@ -1246,7 +1357,6 @@ def _replace_roundtrip_motion(
             source_root.remove(existing_timing)
         if generated_timing is None:
             return
-        clone = ET.fromstring(ET.tostring(generated_timing, encoding="utf-8"))
         children = list(source_root)
         insert_at = next(
             (
@@ -1256,7 +1366,7 @@ def _replace_roundtrip_motion(
             ),
             len(children),
         )
-        source_root.insert(insert_at, clone)
+        source_root.insert(insert_at, generated_timing)
 
 
 def _replace_roundtrip_transition_advance(
@@ -1294,10 +1404,12 @@ def _replace_roundtrip_transition_advance(
     )
 
     if not source_carriers:
-        if generated_carriers:
-            clone = ET.fromstring(
-                ET.tostring(generated_carriers[0], encoding="utf-8")
-            )
+        if advance_click is not None or advance_after is not None:
+            clone = ET.Element(transition_tag)
+            if advance_click is not None:
+                clone.set("advClick", advance_click)
+            if advance_after is not None:
+                clone.set("advTm", advance_after)
             children = list(source_root)
             insert_at = next(
                 (
@@ -1443,6 +1555,7 @@ def _apply_roundtrip_transition_overlay(
     duration: float,
     auto_advance: float | None,
     replace_transition: bool,
+    advance_changed: bool = True,
 ) -> bool:
     """Patch only transition/advance state while preserving source timing."""
     source_bytes = slide_path.read_bytes()
@@ -1464,9 +1577,12 @@ def _apply_roundtrip_transition_overlay(
             effect_options=effect_options,
         )
     advance = (
-        AdvanceUpdate(mode="click")
-        if auto_advance is None
-        else AdvanceUpdate(mode="both", after=auto_advance)
+        AdvanceUpdate(mode="preserve")
+        if not advance_changed else (
+            AdvanceUpdate(mode="click")
+            if auto_advance is None
+            else AdvanceUpdate(mode="both", after=auto_advance)
+        )
     )
     updated_xml, uses_timings = apply_slide_motion_xml(
         source_xml,
@@ -1478,13 +1594,16 @@ def _apply_roundtrip_transition_overlay(
             "Round-trip transition overlay changed source object animations"
         )
     if replace_transition:
+        original = read_slide_transition_xml(source_xml)
         validate_generated_transition_xml(
             updated_xml,
             effect=effect,
             effect_options=effect_options,
             duration=duration,
-            advance_on_click=True,
-            advance_after=auto_advance,
+            advance_on_click=True if advance_changed else original.advance_on_click,
+            advance_after=auto_advance if advance_changed else (
+                original.advance_after_ms / 1000 if original.advance_after_ms is not None else None
+            ),
         )
     slide_path.write_bytes(
         _preserve_roundtrip_timing_markup(
@@ -1560,7 +1679,7 @@ def _renumber_roundtrip_generated_shapes(
         return {}
     for element in generated_shapes:
         for connector_tag in ("stCxn", "endCxn"):
-            for connector in element.iter(f"{{{PML_NS}}}{connector_tag}"):
+            for connector in element.iter(f"{{{DML_NS}}}{connector_tag}"):
                 old_id = connector.get("id")
                 if old_id in id_map:
                     connector.set("id", id_map[old_id])
@@ -1580,13 +1699,11 @@ def _apply_roundtrip_slide_overlay(
     """Overlay authored Slide objects onto the exact source slide package part."""
     try:
         source_root = ET.fromstring(source_slide)
-        generated_tree = ET.parse(generated_slide_path)
+        generated_root, generated_bindings = parse_xml_with_mce_bindings(generated_slide_path)
     except ET.ParseError as exc:
         raise TemplateStructureError(
             "Round-trip source or generated slide is not valid XML"
         ) from exc
-    generated_root = generated_tree.getroot()
-
     source_tree = source_root.find(
         f".//{{{PML_NS}}}cSld/{{{PML_NS}}}spTree"
     )
@@ -1712,15 +1829,22 @@ def _apply_roundtrip_slide_overlay(
             )
         else:
             selected_by_id[shape_id] = (source_shapes[shape_id], False)
-    extra_generated = [
-        generated_shapes[shape_id]
-        for shape_id in generated_order
-        if shape_id not in source_id_by_generated_top_id
-    ]
+    # New objects keep their SVG paint position: each one follows the nearest
+    # preceding authored object, and leading ones precede the first slot.
+    extra_generated: dict[str | None, list[ET.Element]] = {}
+    preceding_authored_id: str | None = None
+    for shape_id in generated_order:
+        if shape_id in source_id_by_generated_top_id:
+            preceding_authored_id = source_id_by_generated_top_id[shape_id]
+        else:
+            extra_generated.setdefault(preceding_authored_id, []).append(
+                generated_shapes[shape_id]
+            )
 
     authored_iterator = iter(authored_order)
     merged_children: list[tuple[ET.Element, bool]] = []
     final_authored_slot = 0
+    anchor_slots: dict[str | None, int] = {}
     for child in list(source_tree):
         shape_id = (
             source_key_by_element.get(id(child))
@@ -1730,16 +1854,18 @@ def _apply_roundtrip_slide_overlay(
         if shape_id not in authored_top_ids:
             merged_children.append((child, False))
             continue
+        anchor_slots.setdefault(None, len(merged_children))
         next_shape_id = next(authored_iterator, None)
         if next_shape_id is not None:
             merged_children.append(selected_by_id[next_shape_id])
+            anchor_slots[next_shape_id] = len(merged_children)
         final_authored_slot = len(merged_children)
     if next(authored_iterator, None) is not None:
         raise TemplateStructureError(
             "Generated authored shape roster exceeds the source overlay slots"
         )
     if not authored_top_ids:
-        final_authored_slot = next(
+        anchor_slots[None] = next(
             (
                 index
                 for index, (element, _generated) in enumerate(merged_children)
@@ -1747,10 +1873,16 @@ def _apply_roundtrip_slide_overlay(
             ),
             len(merged_children),
         )
-    merged_children[final_authored_slot:final_authored_slot] = [
-        (element, True)
-        for element in extra_generated
-    ]
+    if authored_order:
+        # Trailing additions stay after every source authored slot, so unlisted
+        # source shapes past the last filled slot keep painting below them.
+        anchor_slots[authored_order[-1]] = final_authored_slot
+    # Anchors ascend in authored order; splice from the back to keep indexes valid.
+    for anchor, elements in reversed(list(extra_generated.items())):
+        insert_at = anchor_slots[anchor]
+        merged_children[insert_at:insert_at] = [
+            (element, True) for element in elements
+        ]
 
     generated_nodes = [
         element for element, generated in merged_children if generated
@@ -1780,12 +1912,23 @@ def _apply_roundtrip_slide_overlay(
         generated_root,
         required_generated_relationship_ids,
     )
-    _restore_roundtrip_nested_source_shapes(
+    restored_nested_nodes = _restore_roundtrip_nested_source_shapes(
         generated_nodes,
         all_source_shapes,
         nested_restore_ids,
         traced_ids,
     )
+    # Keep source attachments in their original id space while generated shapes
+    # and their attachments are renumbered. Restored nested connectors are source
+    # objects too, even though their outer group was rebuilt.
+    source_connections = [
+        (connector, properties, connection, connection.get("id"))
+        for element in [*retained_source_nodes, *restored_nested_nodes]
+        for connector in element.iter(f"{{{PML_NS}}}cxnSp")
+        for properties in connector.iter(f"{{{PML_NS}}}cNvCxnSpPr")
+        for connection in properties
+        if connection.tag in {f"{{{DML_NS}}}stCxn", f"{{{DML_NS}}}endCxn"}
+    ]
     if patch.transition_changed or patch.animation_changed:
         _replace_roundtrip_motion(
             source_root,
@@ -1793,6 +1936,7 @@ def _apply_roundtrip_slide_overlay(
             transition_changed=patch.transition_changed,
             transition_replaced=patch.transition_replaced,
             animation_changed=patch.animation_changed,
+            advance_changed=patch.advance_changed,
         )
     restored_shape_id_map = {
         generated_top_id: source_id
@@ -1822,6 +1966,53 @@ def _apply_roundtrip_slide_overlay(
         for element in source_tree
         for value in _shape_ids_in_element(element)
     }
+    final_shapes = {
+        _direct_shape_id(element): element
+        for element in source_tree.iter()
+        if element.tag in _TOP_LEVEL_SHAPE_TAGS
+    }
+    for connector, properties, connection, source_target in source_connections:
+        target = source_target
+        if source_target in edited_ids:
+            candidates = {
+                renumbered_shape_id_map.get(candidate, candidate)
+                for candidate in traced_ids.get(f"shape-{source_target}", [])
+            } & visible_shape_ids
+            if len(candidates) > 1:
+                connector_id = _direct_shape_id(connector)
+                endpoint = connection.tag.rsplit("}", 1)[-1]
+                message = (
+                    f"{generated_slide_path.name}: connector {connector_id} {endpoint} "
+                    f"endpoint {source_target} maps to multiple edited objects; "
+                    "removed this attachment and preserved connector geometry. "
+                    "Reconnect this end to the intended object in PowerPoint, or keep "
+                    "one endpoint object in the authoring SVG before exporting again."
+                )
+                if patch.warnings is not None:
+                    patch.warnings.append({
+                        "code": "roundtrip-connector-attachment-detached",
+                        "connector_id": connector_id,
+                        "endpoint": endpoint,
+                        "source_target_id": source_target,
+                        "candidate_ids": sorted(candidates, key=_roundtrip_shape_sort_key),
+                        "message": message,
+                    })
+                print(f"[ROUNDTRIP][WARNING] {message}", file=sys.stderr)
+                target = None
+            elif candidates:
+                target = next(iter(candidates))
+                generated_endpoint = final_shapes[target]
+                source_endpoint = all_source_shapes.get(source_target)
+                if source_endpoint is not None and generated_endpoint.tag != source_endpoint.tag:
+                    # A top-level picture may acquire an animation wrapper. Its
+                    # connection sites still belong to the picture inside it.
+                    leaves = list(generated_endpoint.iter(source_endpoint.tag))
+                    if len(leaves) == 1:
+                        target = _direct_shape_id(leaves[0])
+        if source_target in deleted_ids or target not in visible_shape_ids:
+            properties.remove(connection)
+        elif target != connection.get("id"):
+            connection.set("id", target)
     if not patch.animation_changed:
         missing_timing_targets = _timing_shape_ids(source_root) - visible_shape_ids
         if missing_timing_targets:
@@ -1830,7 +2021,11 @@ def _apply_roundtrip_slide_overlay(
                 "animations.json explicitly: "
                 + ", ".join(sorted(missing_timing_targets, key=int))
             )
-    serialized_slide = serialize_source_xml(source_root, source_slide)
+    serialized_slide = serialize_source_xml(
+        source_root,
+        source_slide,
+        additional_bindings=merged_mce_bindings(source_root, generated_bindings),
+    )
     if not patch.transition_changed:
         serialized_slide = _preserve_roundtrip_transition_markup(
             serialized_slide,
@@ -1868,6 +2063,96 @@ def _remove_relationships_by_type(rels_path: Path, rel_type: str) -> int:
     return removed
 
 
+def _part_has_relationship_references(extract_dir: Path, part_name: str) -> bool:
+    """Return whether any relationships file in the package still targets a part."""
+    for rels_path in (extract_dir / 'ppt').rglob('*.rels'):
+        source_part = _part_name_for_relationships_path(rels_path)
+        for attrs in _read_relationships(rels_path).values():
+            if attrs.get('TargetMode') == 'External':
+                continue
+            target = attrs.get('Target')
+            if target and _resolve_package_target(source_part, target) == part_name:
+                return True
+    return False
+
+
+def _unused_part_path(directory: Path, filename: str) -> Path:
+    """Allocate a part name without overwriting any existing package member."""
+    requested = Path(filename)
+    occupied = {path.name.casefold() for path in directory.iterdir()}
+    candidate = directory / requested.name
+    suffix = 1
+    while candidate.name.casefold() in occupied:
+        candidate = directory / f"{requested.stem}_{suffix}{requested.suffix}"
+        suffix += 1
+    return candidate
+
+
+def _remove_all_notes_parts(extract_dir: Path) -> None:
+    """Remove notes slides, masters, their relationships, and type overrides."""
+    content_types_path = extract_dir / '[Content_Types].xml'
+    content_tree = ET.parse(content_types_path)
+    content_root = content_tree.getroot()
+    notes_content_types = {
+        'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml',
+        _NOTES_MASTER_CONTENT_TYPE,
+    }
+    notes_parts = {
+        _canonical_opc_part_path(node.get('PartName', '').lstrip('/'))
+        for node in content_root
+        if node.get('ContentType') in notes_content_types
+    } - {None}
+    notes_files = [
+        path for path in extract_dir.rglob('*')
+        if path.is_file() and (
+            _canonical_opc_part_path(path.relative_to(extract_dir).as_posix()) in notes_parts
+            or path.relative_to(extract_dir).as_posix().startswith((
+                'ppt/notesSlides/', 'ppt/notesMasters/',
+            ))
+        )
+    ]
+    notes_parts.update(
+        _canonical_opc_part_path(path.relative_to(extract_dir).as_posix())
+        for path in notes_files
+    )
+    for rels_path in extract_dir.rglob('*.rels'):
+        tree = ET.parse(rels_path)
+        root = tree.getroot()
+        removed = False
+        rels_name = rels_path.relative_to(extract_dir).as_posix()
+        for relationship in list(root):
+            if (
+                relationship.get('Type') in {NOTES_SLIDE_REL_TYPE, _NOTES_MASTER_REL_TYPE}
+                or (
+                    relationship.get('TargetMode', '').lower() != 'external'
+                    and _resolve_internal_opc_target(
+                        rels_name, relationship.get('Target', ''),
+                    ) in notes_parts
+                )
+            ):
+                root.remove(relationship)
+                removed = True
+        if removed:
+            _write_xml_tree(rels_path, tree)
+    presentation = extract_dir / 'ppt/presentation.xml'
+    tree = ET.parse(presentation)
+    notes_masters = tree.getroot().find(f'{{{PML_NS}}}notesMasterIdLst')
+    if notes_masters is not None:
+        tree.getroot().remove(notes_masters)
+        _write_xml_tree(presentation, tree)
+    for path in notes_files:
+        rels_path = _relationships_path_for_part(extract_dir, path.relative_to(extract_dir).as_posix())
+        rels_path.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+    removed = False
+    for node in list(content_root):
+        if _canonical_opc_part_path(node.get('PartName', '').lstrip('/')) in notes_parts:
+            content_root.remove(node)
+            removed = True
+    if removed:
+        _write_xml_tree(content_types_path, content_tree)
+
+
 def _apply_slide_notes(
     extract_dir: Path,
     rels_path: Path,
@@ -1878,6 +2163,24 @@ def _apply_slide_notes(
     enable_notes: bool,
 ) -> _NotesMasterReference | None:
     """Replace one slide's notes relationship and return its notes master."""
+    existing_target = _find_relationship_target(rels_path, NOTES_SLIDE_REL_TYPE)
+    source_part = _part_name_for_relationships_path(rels_path)
+    existing_part = (
+        _resolve_package_target(source_part, existing_target) if existing_target else None
+    )
+    exclusive = existing_part is not None
+    if exclusive:
+        for other_rels in rels_path.parent.glob('*.rels'):
+            if other_rels == rels_path:
+                continue
+            other_part = _part_name_for_relationships_path(other_rels)
+            if any(
+                attrs.get('Type') == NOTES_SLIDE_REL_TYPE
+                and _resolve_package_target(other_part, attrs.get('Target', '')) == existing_part
+                for attrs in _read_relationships(other_rels).values()
+            ):
+                exclusive = False
+                break
     _remove_relationships_by_type(rels_path, NOTES_SLIDE_REL_TYPE)
     if not enable_notes:
         return None
@@ -1888,25 +2191,29 @@ def _apply_slide_notes(
     notes_master = _ensure_notes_master(extract_dir, primary_language)
     notes_slides_dir = extract_dir / 'ppt' / 'notesSlides'
     notes_slides_dir.mkdir(exist_ok=True)
-    notes_xml_path = notes_slides_dir / f'notesSlide{slide_num}.xml'
+    notes_xml_path = (
+        extract_dir / existing_part if exclusive
+        else _unused_part_path(notes_slides_dir, f'notesSlide{slide_num}.xml')
+    )
+    notes_part = notes_xml_path.relative_to(extract_dir).as_posix()
     notes_xml_path.write_text(
         create_notes_slide_xml(slide_num, notes_text, primary_language),
         encoding='utf-8',
     )
-    notes_rels_dir = notes_slides_dir / '_rels'
+    notes_rels_dir = notes_xml_path.parent / '_rels'
     notes_rels_dir.mkdir(exist_ok=True)
-    notes_rels_path = notes_rels_dir / f'notesSlide{slide_num}.xml.rels'
+    notes_rels_path = notes_rels_dir / f'{notes_xml_path.name}.rels'
     notes_rels_path.write_text(
         create_notes_slide_rels_xml(
             slide_num,
-            posixpath.relpath(notes_master.package_part, 'ppt/notesSlides'),
+            posixpath.relpath(notes_master.package_part, posixpath.dirname(notes_part)),
         ),
         encoding='utf-8',
     )
     _ensure_relationship(
         rels_path,
         NOTES_SLIDE_REL_TYPE,
-        f'../notesSlides/notesSlide{slide_num}.xml',
+        posixpath.relpath(notes_part, posixpath.dirname(source_part)),
     )
     return notes_master
 
@@ -3124,9 +3431,21 @@ def _remove_template_shape(
     sp_tree.remove(shape)
 
 
+def _template_reference_indices(
+    states: list[_TemplateRuntimeSlide],
+    public_slide_count: int | None,
+) -> list[int]:
+    """Use public pages as truth, or prototypes for an otherwise unused Master."""
+    return [
+        index for index, state in enumerate(states)
+        if public_slide_count is None or state.spec.slide_num <= public_slide_count
+    ] or list(range(len(states)))
+
+
 def _move_template_background(
     states: list[_TemplateRuntimeSlide],
     target_path: Path,
+    public_slide_count: int | None = None,
 ) -> str:
     backgrounds = [
         _extract_slide_background_xml(state.slide_path.read_text(encoding="utf-8"))
@@ -3137,8 +3456,10 @@ def _move_template_background(
             "Template background metadata must resolve to an explicit background "
             "on every affected slide"
         )
+    reference_indices = _template_reference_indices(states, public_slide_count)
     canonical_backgrounds = set()
-    for background in backgrounds:
+    for index in reference_indices:
+        background = backgrounds[index]
         if background is None:
             continue
         wrapper = ET.fromstring(
@@ -3148,11 +3469,11 @@ def _move_template_background(
             ET.tostring(list(wrapper)[0], encoding="utf-8")
         )
     if len(canonical_backgrounds) != 1:
-        slide_names = ", ".join(state.spec.svg_path.name for state in states)
+        slide_names = ", ".join(states[index].spec.svg_path.name for index in reference_indices)
         raise TemplateStructureError(
             f"Explicit template background differs across slides: {slide_names}"
         )
-    background_xml = backgrounds[0]
+    background_xml = backgrounds[reference_indices[0]]
     if background_xml is None:
         raise TemplateStructureError("Template background is unexpectedly empty")
     target_xml = target_path.read_text(encoding="utf-8")
@@ -3181,6 +3502,7 @@ def _move_template_solid_background_shapes(
     shapes: list[ET.Element],
     target_path: Path,
     slide_size_emu: tuple[int, int],
+    public_slide_count: int | None = None,
 ) -> str | None:
     """Move repeated full-slide solid rects into a master/layout p:bg."""
     backgrounds = [
@@ -3194,13 +3516,14 @@ def _move_template_solid_background_shapes(
             "A template background resolves to a full-slide solid rect on only "
             "some slides sharing the structure"
         )
-    canonical = {background for background in backgrounds if background is not None}
+    reference_indices = _template_reference_indices(states, public_slide_count)
+    canonical = {backgrounds[index] for index in reference_indices}
     if len(canonical) != 1:
-        slide_names = ", ".join(state.spec.svg_path.name for state in states)
+        slide_names = ", ".join(states[index].spec.svg_path.name for index in reference_indices)
         raise TemplateStructureError(
             f"Explicit template solid background differs across slides: {slide_names}"
         )
-    background_xml = backgrounds[0]
+    background_xml = backgrounds[reference_indices[0]]
     if background_xml is None:
         return None
     target_xml = target_path.read_text(encoding="utf-8")
@@ -3295,7 +3618,7 @@ def _move_template_static_shape(
             raise TemplateStructureError(
                 f"{item.element_id}: structure item is a background on only some slides"
             )
-        return _move_template_background(states, target_path)
+        return _move_template_background(states, target_path, public_slide_count)
 
     resolved_shapes = [shape for shape in shapes if shape is not None]
     if item.is_background:
@@ -3304,6 +3627,7 @@ def _move_template_static_shape(
             resolved_shapes,
             target_path,
             slide_size_emu,
+            public_slide_count,
         )
         if background_xml is None:
             raise TemplateStructureError(
@@ -3315,10 +3639,9 @@ def _move_template_static_shape(
     # pages alone decide the atom (a re-skinned rule must not be refused
     # because an unused prototype still carries the original paint).
     reference = [
-        (state, shape)
-        for state, shape in zip(states, resolved_shapes)
-        if public_slide_count is None or state.spec.slide_num <= public_slide_count
-    ] or list(zip(states, resolved_shapes))
+        (states[index], resolved_shapes[index])
+        for index in _template_reference_indices(states, public_slide_count)
+    ]
     canonical = {
         _canonical_shape_xml(shape, state.rels)
         for state, shape in reference
@@ -3684,6 +4007,11 @@ def _placeholder_text_body(
             "Click to add content",
         )
     ET.SubElement(paragraph, f"{{{DML_NS}}}endParaRPr", {"lang": "en-US"})
+    # Relationship IDs on slide text cannot address targets from the Layout.
+    for props in tx_body.iter():
+        for child in list(props):
+            if child.tag in {f"{{{DML_NS}}}hlinkClick", f"{{{DML_NS}}}hlinkMouseOver"}:
+                props.remove(child)
     return tx_body
 
 
@@ -3691,7 +4019,7 @@ def _set_placeholder_no_inherited_bullets(
     shape: ET.Element,
     item: TemplateElementSpec,
 ) -> None:
-    """Keep prose bullet-free while preserving explicit subtitle bullets."""
+    """Keep prose bullet-free while preserving every explicit slide bullet."""
     if item.placeholder not in {"body", "subtitle"}:
         return
     tx_body = shape.find(f"{{{PML_NS}}}txBody")
@@ -3702,10 +4030,7 @@ def _set_placeholder_no_inherited_bullets(
         if paragraph_props is None:
             paragraph_props = ET.Element(f"{{{DML_NS}}}pPr")
             paragraph.insert(0, paragraph_props)
-        _set_no_bullet_paragraph_properties(
-            paragraph_props,
-            replace_existing=item.placeholder == "body",
-        )
+        _set_no_bullet_paragraph_properties(paragraph_props)
 
 
 def _set_placeholder_theme_font_role(
@@ -3713,13 +4038,15 @@ def _set_placeholder_theme_font_role(
     item: TemplateElementSpec,
     theme_font_spec: ThemeFontSpec | None,
 ) -> None:
-    """Force semantic text placeholders onto the correct theme font role."""
+    """Use the placeholder's theme role only when it preserves the actual face."""
     if theme_font_spec is None:
         return
     if item.placeholder == "title":
         prefix = "+mj"
+        target_face = theme_font_spec.major
     elif item.placeholder in TEMPLATE_PLACEHOLDER_TYPES:
         prefix = "+mn"
+        target_face = theme_font_spec.minor
     else:
         return
     for props_tag in ("rPr", "defRPr", "endParaRPr"):
@@ -3727,7 +4054,13 @@ def _set_placeholder_theme_font_role(
             for font_tag, suffix in (("latin", "lt"), ("ea", "ea"), ("cs", "cs")):
                 font = props.find(f"{{{DML_NS}}}{font_tag}")
                 if font is not None:
-                    font.set("typeface", f"{prefix}-{suffix}")
+                    face = font.get("typeface")
+                    if face == f"+mj-{suffix}":
+                        face = getattr(theme_font_spec.major, font_tag)
+                    elif face == f"+mn-{suffix}":
+                        face = getattr(theme_font_spec.minor, font_tag)
+                    if face and face == getattr(target_face, font_tag):
+                        font.set("typeface", f"{prefix}-{suffix}")
 
 
 def _layout_placeholder_shape(
@@ -4475,8 +4808,16 @@ def _replace_literal_run_with_slidenum_field(
     if tx_body is None:
         return False
     a_t = f"{{{DML_NS}}}t"
+
+    def _is_expected(text: str) -> bool:
+        # A zero-padded literal ("02") names the same slide as "2".
+        stripped = text.strip()
+        return stripped == expected_text or (
+            stripped.isdigit() and str(int(stripped)) == expected_text
+        )
+
     total_text = "".join(t.text or "" for t in tx_body.iter(a_t))
-    if total_text.strip() != expected_text:
+    if not _is_expected(total_text):
         return False
     text_runs = [
         (paragraph, run)
@@ -4487,7 +4828,7 @@ def _replace_literal_run_with_slidenum_field(
     if len(text_runs) != 1:
         return False
     paragraph, run = text_runs[0]
-    if (run.findtext(a_t) or "").strip() != expected_text:
+    if not _is_expected(run.findtext(a_t) or ""):
         return False
 
     fld = ET.Element(f"{{{DML_NS}}}fld", {"id": field_guid, "type": "slidenum"})
@@ -5588,118 +5929,40 @@ def _build_sequence_targets(
     shape_ids_by_group = {
         svg_id: sid for sid, svg_id in anim_targets
     }
-    ordered: list[tuple[int, int, int, str, str, dict[str, Any]]] = []
-    # A group without a sidecar ``order`` follows the nearest listed group
-    # before it in SVG order (0 before the first one). Numbering unlisted
-    # groups by raw SVG index collided with explicit orders: a headline at
-    # index 2 landed behind the body block the author had numbered 1 and 2.
-    inherited_orders: list[int] = []
-    current_order = 0
-    for _sid, svg_id in anim_targets:
-        group_value = groups_cfg.get(svg_id, {})
-        explicit = [
-            cfg.get('order')
-            for _path, cfg in (
-                animation_group_effect_entries(group_value, path='')
-                if isinstance(group_value, dict) else []
-            )
-            if isinstance(cfg.get('order'), int)
-            and not isinstance(cfg.get('order'), bool)
-        ]
-        if explicit:
-            current_order = max(current_order, max(explicit))
-        inherited_orders.append(current_order)
-    for idx, (sid, svg_id) in enumerate(anim_targets):
-        group_value = groups_cfg.get(svg_id, {})
-        if not isinstance(group_value, dict):
-            raise ValueError(
-                f'animations.json group "{svg_id}" must be an object'
-            )
-        group_path = (
-            f'slides[{json.dumps(slide_name, ensure_ascii=False)}]'
-            f'.groups[{json.dumps(svg_id, ensure_ascii=False)}]'
-        )
-        effect_entries = animation_group_effect_entries(
-            group_value,
-            path=group_path,
-        )
-        for effect_idx, (effect_path, effect_cfg) in enumerate(effect_entries):
-            raw_effect = effect_cfg.get('effect')
-            if raw_effect is not None:
-                normalized_effect = normalize_animation_effect(
-                    raw_effect,
-                    allow_none=True,
-                    allow_modes=True,
-                )
-            else:
-                normalized_effect = None
-            if 'effect' in effect_cfg and normalized_effect is None:
-                continue
-            if animation is None and normalized_effect is None:
-                continue
-            order_value = effect_cfg.get('order')
-            order = order_value if order_value is not None else inherited_orders[idx]
-            if order_value is not None and (
-                isinstance(order, bool)
-                or not isinstance(order, int)
-                or order <= 0
-            ):
-                raise ValueError(
-                    f'animations.json {effect_path}.order must be '
-                    'a positive integer'
-                )
-            effect_entry = dict(effect_cfg)
-            effect_entry['_shape_id'] = sid
-            effect_entry['_effect'] = normalized_effect
-            effect_entry['_effect_raw'] = raw_effect
-            ordered.append(
-                (
-                    order,
-                    idx,
-                    effect_idx,
-                    svg_id,
-                    effect_path,
-                    effect_entry,
-                )
-            )
-
-    ordered.sort(key=lambda item: (item[0], item[1], item[2]))
+    ordered = ordered_animation_effects(
+        [group_id for _, group_id in anim_targets], slide_name, groups_cfg, animation,
+    )
 
     seq_targets: list[dict[str, Any]] = []
     resolved_group_modes: list[str | None] = []
     main_sequence_count = 0
-    for seq_idx, (
-        _order,
-        _original_idx,
-        _effect_idx,
-        _svg_id,
-        effect_path,
-        group_cfg,
-    ) in enumerate(ordered):
-        shape_id = int(group_cfg['_shape_id'])
-        raw_effect = group_cfg.get('_effect')
+    for seq_idx, row in enumerate(ordered):
+        group_cfg = row.config
+        effect_path = row.path
+        shape_id = anim_targets[row.source_index][0]
+        raw_effect = row.effect if 'effect' in group_cfg else None
         resolved_group_modes.append(
             raw_effect if raw_effect in ('auto', 'mixed', 'random') else None
         )
         if raw_effect in ('auto', 'mixed', 'random'):
             effect = pick_animation_effect(
-                str(raw_effect), seq_idx, mixed_animation_offset, group_id=_svg_id,
+                str(raw_effect), seq_idx, mixed_animation_offset, group_id=row.group_id,
                 rng=animation_rng,
             )
             effect_options: dict[str, object] = {}
         else:
             effect = str(raw_effect or pick_animation_effect(
-                animation, seq_idx, mixed_animation_offset, group_id=_svg_id,
+                animation, seq_idx, mixed_animation_offset, group_id=row.group_id,
                 rng=animation_rng,
             ))
             request_effect = (
-                group_cfg.get('_effect_raw')
-                if group_cfg.get('_effect_raw') is not None
+                group_cfg.get('effect')
+                if group_cfg.get('effect') is not None
                 else effect
             )
             option_value = (
                 group_cfg.get('effect_options')
-                if group_cfg.get('_effect_raw') is not None
+                if group_cfg.get('effect') is not None
                 else animation_cfg.get('effect_options')
             )
             effect, effect_options = normalize_animation_effect_request(
@@ -5726,15 +5989,12 @@ def _build_sequence_targets(
                     'trigger "on-click" when trigger is explicit'
                 )
             resolved_trigger = 'on-click'
-        default_delay = (
-            stagger
-            if (
-                trigger_shape is None
-                and resolved_trigger == 'after-previous'
-                and main_sequence_count > 0
-            )
-            else 0
-        )
+        if trigger_shape is not None:
+            default_delay = 0
+        elif resolved_trigger == 'after-previous' and main_sequence_count > 0:
+            default_delay = stagger
+        else:
+            default_delay = 0
         delay_seconds = validate_seconds(
             group_cfg.get('delay', default_delay),
             f'animations.json {effect_path}.delay',
@@ -6184,6 +6444,7 @@ def _create_preserved_base_pptx(
     *,
     roundtrip_page_sources: tuple[int, ...] | None = None,
     package_overrides: dict[str, bytes] | None = None,
+    slide_patches: dict[int, RoundtripSlidePatch] | None = None,
 ) -> bool:
     """Create the preserve base and report whether source Slides were retained."""
     if roundtrip_page_sources is not None:
@@ -6209,6 +6470,10 @@ def _create_preserved_base_pptx(
                 roundtrip_page_sources,
                 output_path,
                 package_overrides=package_overrides,
+                discarded_shape_links={
+                    index: _slide_ref_shape_ids(patch.edited_ref_ids | patch.deleted_ref_ids)
+                    for index, patch in (slide_patches or {}).items()
+                },
             )
         except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
             raise TemplateStructureError(
@@ -6461,13 +6726,14 @@ def create_pptx_with_native_svg(
     transition: str | None = 'fade',
     transition_duration: float = 0.5,
     auto_advance: float | None = None,
+    kiosk: bool = False,
     use_compat_mode: bool = True,
     notes: dict[str, str] | None = None,
     enable_notes: bool = True,
     use_native_shapes: bool = True,
     animation: str | None = None,
     animation_duration: float = 0.4,
-    animation_stagger: float = 0.5,
+    animation_stagger: float = 0.2,
     animation_trigger: str = 'after-previous',
     animation_config: dict[str, Any] | None = None,
     animation_cli_overrides: dict[str, bool] | None = None,
@@ -6533,6 +6799,7 @@ def create_pptx_with_native_svg(
             generated page transition.
         transition_duration: Transition duration in seconds.
         auto_advance: Auto-advance interval in seconds.
+        kiosk: Write a looping kiosk show (no click/keyboard advance).
         use_compat_mode: Retained for API compatibility; ignored in native mode.
         notes: Notes dict, key is SVG stem, value is notes content.
         enable_notes: Whether to enable notes embedding.
@@ -6710,21 +6977,14 @@ def create_pptx_with_native_svg(
         for pair in morph_pairs
     )
     morph_pairs_by_destination: dict[str, list[MorphPair]] = {}
-    morph_group_overrides_by_slide: dict[str, set[str]] = {}
+    morph_group_overrides_by_slide = morph_group_overrides(morph_pairs)
     for pair in morph_pairs:
         morph_pairs_by_destination.setdefault(
             pair.destination_slide,
             [],
         ).append(pair)
-        morph_group_overrides_by_slide.setdefault(
-            pair.source_slide,
-            set(),
-        ).add(pair.source_group_id)
-        morph_group_overrides_by_slide.setdefault(
-            pair.destination_slide,
-            set(),
-        ).add(pair.destination_group_id)
     morph_shape_ids: dict[tuple[str, str], int] = {}
+    morph_preserved_slides: set[int] = set()
     if definition_svg_files and pptx_structure != "structured":
         raise ValueError(
             "unselected Layout prototypes require pptx_structure='structured'"
@@ -6911,12 +7171,14 @@ def create_pptx_with_native_svg(
                 else transition
             )
             print(f"  Transition effect: {trans_name}")
-        if enable_notes and notes:
-            print(f"  Speaker notes: {len(notes)} page(s)")
-        elif enable_notes:
-            print(f"  Speaker notes: Enabled (no notes files found)")
-        else:
-            print(f"  Speaker notes: Disabled")
+        # Round-trip counts include inherited notes from the finished package.
+        if not roundtrip_export:
+            if enable_notes and notes:
+                print(f"  Speaker notes: {len(notes)} page(s)")
+            elif enable_notes:
+                print(f"  Speaker notes: Enabled (no notes files found)")
+            else:
+                print(f"  Speaker notes: Disabled")
         print()
 
     animation_cli_overrides = animation_cli_overrides or {}
@@ -6947,6 +7209,7 @@ def create_pptx_with_native_svg(
                 (width_emu, height_emu),
                 roundtrip_page_sources=roundtrip_page_sources,
                 package_overrides=page_plan_package_overrides,
+                slide_patches=slide_patches,
             )
         else:
             # Create the standard base PPTX with python-pptx.
@@ -7053,10 +7316,12 @@ def create_pptx_with_native_svg(
         image_exts_used: set[str] = set()
         package_exts_used: set[str] = set()
         package_content_overrides: dict[str, str] = {}
+        package_parts = PackagePartRegistry(extract_dir, _content_type_overrides(extract_dir))
         notes_slides_created: set[int] = set()
         notes_master_parts_used: set[str] = set()
         notes_master_theme_parts_created: set[str] = set()
         narration_slides_created: set[int] = set()
+        replaced_narration_parts: set[str] = set()
         audio_exts_used: set[str] = set()
         package_uses_timings = False
         mixed_animation_offset = 0
@@ -7133,6 +7398,10 @@ def create_pptx_with_native_svg(
                         raise TemplateStructureError(
                             "Internal Layout definitions cannot use source-slide passthrough"
                         )
+                    morph_shape_ids.update(_roundtrip_morph_shape_ids(
+                        svg_path, morph_group_overrides_by_slide.get(svg_path.stem, set()),
+                    ))
+                    morph_preserved_slides.add(slide_num)
                     if verbose:
                         print(
                             f"  {progress_label} {svg_path.name} "
@@ -7196,6 +7465,7 @@ def create_pptx_with_native_svg(
                     )
                     direct_transition_overlay = (
                         overlay_animation is None
+                        and not slide_patch.animation_changed
                         and not overlay_groups
                         and not animation_override_requested
                         and overlay_transition_sound is None
@@ -7216,6 +7486,7 @@ def create_pptx_with_native_svg(
                             duration=overlay_transition_duration,
                             auto_advance=overlay_auto_advance,
                             replace_transition=slide_patch.transition_replaced,
+                            advance_changed=slide_patch.advance_changed,
                         ):
                             package_uses_timings = True
                         if slide_patch.notes_changed:
@@ -7248,21 +7519,25 @@ def create_pptx_with_native_svg(
                         continue
                 if (
                     slide_patch is not None
-                    and slide_patch.notes_changed
                     and not slide_patch.visual_changed
                     and not slide_patch.motion_changed
+                    and (slide_patch.notes_changed or morph_group_overrides_by_slide.get(svg_path.stem))
                 ):
-                    notes_content = (
-                        notes.get(svg_path.stem, '') if notes else ''
-                    )
-                    notes_master = _apply_slide_notes(
-                        extract_dir,
-                        rels_path,
-                        slide_num,
-                        notes_content,
-                        primary_language,
-                        enable_notes=enable_notes,
-                    )
+                    morph_shape_ids.update(_roundtrip_morph_shape_ids(
+                        svg_path, morph_group_overrides_by_slide.get(svg_path.stem, set()),
+                    ))
+                    morph_preserved_slides.add(slide_num)
+                    notes_master = None
+                    if slide_patch.notes_changed:
+                        notes_content = notes.get(svg_path.stem, '') if notes else ''
+                        notes_master = _apply_slide_notes(
+                            extract_dir,
+                            rels_path,
+                            slide_num,
+                            notes_content,
+                            primary_language,
+                            enable_notes=enable_notes,
+                        )
                     if notes_master is not None:
                         notes_slides_created.add(slide_num)
                         notes_master_parts_used.add(notes_master.package_part)
@@ -7273,7 +7548,7 @@ def create_pptx_with_native_svg(
                     if verbose:
                         print(
                             f"  {progress_label} {svg_path.name} "
-                            "(Source slide notes overlay)"
+                            "(Source slide notes / identity overlay)"
                         )
                     success_count += 1
                     continue
@@ -7422,11 +7697,17 @@ def create_pptx_with_native_svg(
                             image_scale=image_scale,
                             image_quality=image_quality,
                             native_objects=native_objects,
+                            package_parts=package_parts,
                             animation_group_overrides=converter_group_overrides,
                             theme_font_spec=active_theme_font_spec,
                             theme_color_spec=active_theme_color_spec,
                             primary_language=primary_language,
-                            promote_background=pptx_structure != "structured",
+                            # A round-trip overlay keeps the source p:bg, so a
+                            # new full-canvas rect must stay a shape to survive.
+                            promote_background=(
+                                pptx_structure != "structured"
+                                and slide_patch is None
+                            ),
                             dangerous_nonconforming_export=(
                                 dangerous_nonconforming_export
                             ),
@@ -7759,6 +8040,13 @@ def create_pptx_with_native_svg(
 
                 resolved_advance_after = slide_auto_advance
                 resolved_advance_on_click = True
+                if slide_patch is not None and not slide_patch.advance_changed:
+                    source_motion = read_slide_transition_xml(source_slide_bytes)
+                    resolved_advance_on_click = source_motion.advance_on_click
+                    resolved_advance_after = (
+                        source_motion.advance_after_ms / 1000
+                        if source_motion.advance_after_ms is not None else None
+                    )
 
                 # --- Process notes (shared between native and legacy mode) ---
                 notes_changed = slide_patch is None or slide_patch.notes_changed
@@ -7794,12 +8082,38 @@ def create_pptx_with_native_svg(
                     rels_path = extract_dir / 'ppt' / 'slides' / '_rels' / f'slide{slide_num}.xml.rels'
 
                     ext = audio_path.suffix.lower()
-                    media_name = f'narration{slide_num}{ext}'
+                    slide_xml, removed_rids = remove_narration(slide_xml_path.read_text(encoding='utf-8'))
+                    source_relationships = _read_relationships(rels_path)
+                    for rel_id in removed_rids:
+                        relationship = source_relationships.get(rel_id, {})
+                        if relationship.get('Target') and relationship.get('TargetMode') != 'External':
+                            replaced_narration_parts.add(_resolve_package_target(
+                                f'ppt/slides/slide{slide_num}.xml', relationship['Target'],
+                            ))
+                        _remove_relationship(rels_path, rel_id)
+                    requested_media = media_dir / f'narration{slide_num}{ext}'
+                    if (
+                        requested_media.exists()
+                        and requested_media.relative_to(extract_dir).as_posix()
+                        in replaced_narration_parts
+                        and not _part_has_relationship_references(
+                            extract_dir,
+                            requested_media.relative_to(extract_dir).as_posix(),
+                        )
+                    ):
+                        # The earlier PPT Master narration for this slide was
+                        # just unlinked; reuse its name instead of growing a
+                        # `_1`, `_1_1`, ... suffix with every re-recording.
+                        requested_media.unlink()
+                    media_name = _unused_part_path(media_dir, f'narration{slide_num}{ext}').name
                     shutil.copy2(audio_path, media_dir / media_name)
                     audio_exts_used.add(ext)
 
                     poster_name = 'narration_poster.png'
                     poster_path = media_dir / poster_name
+                    if poster_path.exists() and poster_path.read_bytes() != AUDIO_MARKER_PNG_BYTES:
+                        poster_path = _unused_part_path(media_dir, poster_name)
+                        poster_name = poster_path.name
                     if not poster_path.exists():
                         poster_path.write_bytes(AUDIO_MARKER_PNG_BYTES)
                     has_any_image = True
@@ -7821,7 +8135,6 @@ def create_pptx_with_native_svg(
                         f'../media/{poster_name}',
                     )
 
-                    slide_xml = slide_xml_path.read_text(encoding='utf-8')
                     narration_shape_id = next_shape_id(slide_xml)
                     narration_transition_duration = (
                         slide_transition_duration
@@ -7900,6 +8213,15 @@ def create_pptx_with_native_svg(
                         raise RuntimeError(
                             f'Slide {slide_num} animation validation failed: {exc}'
                         ) from exc
+                    if audio_path and use_narration_timings and any(
+                        row.trigger == 'on-click' or row.trigger_shape_id is not None
+                        or after_effect_requires_click(row.after_effect)
+                        for row in resolved_animation.rows
+                    ):
+                        raise ValueError(
+                            f'{svg_stem}: recorded narration cannot use on-click animations '
+                            'or next-click after-effects. Choose automatic playback.'
+                        )
 
                 if conversion_trace is not None:
                     motion_summary = (
@@ -8091,13 +8413,13 @@ def create_pptx_with_native_svg(
             pruned_roundtrip_payloads = (
                 _prune_unreferenced_definition_payload_parts(
                     extract_dir,
-                    preserved_parts=roundtrip_source_parts,
+                    preserved_parts=roundtrip_source_parts - replaced_narration_parts,
                 )
             )
             if verbose and pruned_roundtrip_payloads:
                 print(
                     "  Round-trip overlay: pruned "
-                    f"{pruned_roundtrip_payloads} unused generated payload part(s)"
+                    f"{pruned_roundtrip_payloads} unused payload part(s)"
                 )
 
         if (
@@ -8132,6 +8454,7 @@ def create_pptx_with_native_svg(
             morph_pairs,
             public_slide_numbers,
             morph_shape_ids,
+            preserved_slides=morph_preserved_slides,
         )
         if template_shape_roster_expectations is not None:
             for slide_number in morph_trace_names:
@@ -8201,9 +8524,15 @@ def create_pptx_with_native_svg(
                     _NOTES_MASTER_CONTENT_TYPE,
                 )
             for i in sorted(notes_slides_created):
+                notes_target = _find_relationship_target(
+                    extract_dir / 'ppt' / 'slides' / '_rels' / f'slide{i}.xml.rels',
+                    NOTES_SLIDE_REL_TYPE,
+                )
+                if notes_target is None:
+                    raise RuntimeError(f"Slide {i} lost its generated notes relationship")
                 content_types = _add_content_type_override(
                     content_types,
-                    f'/ppt/notesSlides/notesSlide{i}.xml',
+                    '/' + _resolve_package_target(f'ppt/slides/slide{i}.xml', notes_target),
                     'application/vnd.openxmlformats-officedocument.presentationml.'
                     'notesSlide+xml',
                 )
@@ -8218,18 +8547,34 @@ def create_pptx_with_native_svg(
             ):
                 content_types_path.write_bytes(source_content_types_bytes)
 
-        if page_plan_export:
+        if roundtrip_export:
+            edited_slide_parts = {
+                f"ppt/slides/slide{index}.xml" for index, patch in slide_patches.items()
+                if patch.visual_changed
+            }
+        else:
+            # Generated slides own every relationship they carry; a shape
+            # promoted to a Master/Layout part leaves its slide entry behind.
+            edited_slide_parts = {
+                path.relative_to(extract_dir).as_posix()
+                for path in (extract_dir / 'ppt' / 'slides').glob('slide*.xml')
+            }
+        if page_plan_export or edited_slide_parts:
             pruned_page_plan_parts = prune_unreferenced_directory_parts(
-                extract_dir
+                extract_dir, edited_slide_parts=edited_slide_parts,
             )
             if verbose and pruned_page_plan_parts:
                 print(
-                    "  Round-trip page plan: pruned "
-                    f"{pruned_page_plan_parts} unreachable package part(s)"
+                    "  Package: pruned "
+                    f"{pruned_page_plan_parts} unreachable part(s)"
                 )
 
-        if package_uses_timings:
-            set_directory_use_timings(extract_dir)
+        if package_uses_timings or kiosk:
+            set_directory_use_timings(
+                extract_dir,
+                enabled=True if package_uses_timings else None,
+                kiosk=kiosk,
+            )
 
         reinjected_resources = _reinject_roundtrip_resources(
             extract_dir,
@@ -8241,6 +8586,9 @@ def create_pptx_with_native_svg(
                 "  Round-trip resources: reinjected "
                 f"{reinjected_resources} source package part(s)"
             )
+
+        if not enable_notes:
+            _remove_all_notes_parts(extract_dir)
 
         rels_problems = verify_internal_relationships(extract_dir)
         if rels_problems:
@@ -8300,14 +8648,26 @@ def create_pptx_with_native_svg(
                     f"PPTX structured package validation failed: {exc}"
                 ) from exc
         try:
-            validate_pptx_transition_package(
+            transitions = validate_pptx_transition_package(
                 temp_output_path,
                 require_use_timings=package_uses_timings,
+                check_sound_payloads=not roundtrip_export,
             )
         except ValueError as exc:
             raise RuntimeError(
                 f'PPTX transition package validation failed: {exc}'
             ) from exc
+        if kiosk and len(transitions) > 1 and not roundtrip_export:
+            for part, summary in transitions.items():
+                if summary.advance_after_ms is not None:
+                    continue
+                slide = ET.parse(extract_dir / part)
+                if not any(node.get('action') == SLIDE_JUMP_ACTION for node in slide.iter()):
+                    print(
+                        f"[KIOSK][WARNING] {part} has no automatic advance or slide jump. "
+                        "Add a navigation link or set --auto-advance.",
+                        file=sys.stderr,
+                    )
         try:
             validate_pptx_morph_pairs(
                 temp_output_path,
@@ -8322,12 +8682,22 @@ def create_pptx_with_native_svg(
                 temp_output_path,
                 require_supported_effects=True,
                 skip_slide_numbers=source_motion_slides,
+                check_sound_payloads=not roundtrip_export,
             )
         except ValueError as exc:
             raise RuntimeError(
                 f'PPTX animation package validation failed: {exc}'
             ) from exc
-        shutil.move(str(temp_output_path), str(output_path))
+        if pptx_structure == 'preserve':
+            try:
+                os.replace(temp_output_path, output_path)
+            except OSError as exc:
+                raise TemplateStructureError(
+                    f"Cannot atomically publish round-trip output {output_path}: {exc}. "
+                    "Choose a different output path on a writable local filesystem."
+                ) from exc
+        else:
+            shutil.move(str(temp_output_path), str(output_path))
         permission_warnings = _relax_output_permissions(output_path)
 
         if conversion_trace_path and conversion_trace is not None:
@@ -8356,6 +8726,12 @@ def create_pptx_with_native_svg(
         if verbose:
             print()
             print(f"[Done] Saved: {output_path}")
+            if roundtrip_export:
+                from pptx_to_svg.notes_import import import_speaker_notes
+                from pptx_to_svg.ooxml_loader import OoxmlPackage
+
+                with OoxmlPackage(output_path) as package:
+                    print(f"  Speaker notes: {len(import_speaker_notes(package))} page(s)")
             for warning in permission_warnings:
                 print(f"  [warn] {warning}")
             if conversion_trace_path and conversion_trace is not None:

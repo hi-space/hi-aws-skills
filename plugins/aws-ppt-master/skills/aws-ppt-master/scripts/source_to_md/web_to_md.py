@@ -19,6 +19,12 @@ TLS fingerprint handling:
     'curl_cffi' is unavailable, it silently falls back to plain 'requests' — so
     non-blocking sites still work without the extra dependency.
 
+    Public-only requests pin validated addresses: curl_cffi uses CURLOPT_RESOLVE
+    while requests uses connection-local validation and numeric socket targets.
+    Both retain the URL hostname for TLS verification. Environment proxies are
+    disabled in this mode because a proxy could resolve the target again;
+    --allow-private-hosts restores proxy use and unrestricted address resolution.
+
     Install for WeChat / Chinese-portal coverage:
         pip install curl_cffi
 
@@ -29,7 +35,6 @@ TLS fingerprint handling:
 from __future__ import annotations
 
 import argparse
-import codecs
 import datetime
 import io
 import ipaddress
@@ -51,6 +56,10 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from console_encoding import configure_utf8_stdio  # noqa: E402
+from _batch import unique_output_path  # noqa: E402
+from _text_encoding import (  # noqa: E402
+    bom_encoding, content_type_charset, declared_html_charset, decode_charset, normalized_charset,
+)
 from _dispatcher import (  # noqa: E402
     DOC_SUFFIXES,
     EXCEL_SUFFIXES,
@@ -76,6 +85,7 @@ if not _HELP_REQUESTED:
     try:
         import requests
         from bs4 import BeautifulSoup, Comment, NavigableString, Tag
+        from urllib3.util import parse_url
     except ImportError:
         print("Error: This script requires 'requests' and 'beautifulsoup4'.", file=sys.stderr)
         print("Please run: pip install requests beautifulsoup4", file=sys.stderr)
@@ -84,9 +94,11 @@ if not _HELP_REQUESTED:
 # Prefer curl_cffi for TLS-fingerprint impersonation (bypasses JA3 blocking on
 # sites like WeChat). Fall back to plain requests when it's not installed.
 try:
+    from curl_cffi import CurlOpt  # type: ignore
     from curl_cffi import requests as curl_requests  # type: ignore
     _CURL_IMPERSONATE = "chrome120"
 except ImportError:
+    CurlOpt = None
     curl_requests = None
     _CURL_IMPERSONATE = None
 
@@ -100,15 +112,43 @@ _NON_PUBLIC_IPV4_NETWORKS = tuple(ipaddress.ip_network(network) for network in (
 ))
 
 
-def _validate_public_url(url: str) -> None:
-    """Reject non-HTTP(S) URLs and hosts resolving to non-public addresses."""
+def _check_url_characters(url: str) -> None:
+    """Reject characters clients could strip or reinterpret before parsing."""
+    if "\\" in url or any(char.isspace() or unicodedata.category(char) == "Cc" for char in url):
+        raise _UnsafeUrlError("Refusing URL containing backslash, whitespace, or control characters")
+
+
+def _prepare_url(url: str) -> str:
+    """Return the client's URL only when both parsers agree on its hostname."""
+    _check_url_characters(url)
     try:
         parsed = urlparse(url)
-        hostname = parsed.hostname
-    except ValueError as exc:
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise _UnsafeUrlError("Only HTTP(S) URLs with a hostname are allowed")
+        prepared = requests.PreparedRequest()
+        prepared.prepare_url(url, None)
+        hostname = parse_url(prepared.url).host
+        # The raw hostname must survive preparation unchanged, so a host the
+        # client decodes differently (percent-encoded labels) is refused. An IDN
+        # host legitimately becomes punycode; compare its IDNA form. urllib3
+        # keeps IPv6 brackets; urlparse does not.
+        raw_host = parsed.hostname
+        if not raw_host.isascii():
+            try:
+                raw_host = raw_host.encode("idna").decode("ascii")
+            except UnicodeError as exc:
+                raise _UnsafeUrlError(f"Invalid internationalized hostname: {exc}") from exc
+        if not hostname or raw_host.lower() != hostname.strip("[]").lower():
+            raise _UnsafeUrlError("Refusing URL with inconsistent parsed hostnames")
+        return prepared.url
+    except (ValueError, requests.exceptions.RequestException) as exc:
+        if isinstance(exc, _UnsafeUrlError):
+            raise
         raise _UnsafeUrlError(f"Invalid URL: {exc}") from exc
-    if parsed.scheme not in {"http", "https"} or not hostname:
-        raise _UnsafeUrlError("Only HTTP(S) URLs with a hostname are allowed")
+
+
+def _resolve_public_addresses(hostname: str) -> list:
+    """Resolve once and validate every address before any socket is created."""
     try:
         addresses = [ipaddress.ip_address(hostname)]
     except ValueError:
@@ -122,28 +162,98 @@ def _validate_public_url(url: str) -> None:
     if not addresses:
         raise _UnsafeUrlError(f"Cannot resolve URL hostname {hostname}")
     if CONFIG["allow_private_hosts"]:
-        return
+        return addresses
     for address in addresses:
+        scoped = getattr(address, "scope_id", None)
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
             address = address.ipv4_mapped
         if (address.is_loopback or address.is_link_local
                 or address.is_private or address.is_unspecified
                 or address.is_multicast or address.is_reserved
+                or scoped
                 or any(address in network for network in _NON_PUBLIC_IPV4_NETWORKS)):
             raise _UnsafeUrlError(
                 f"Refusing non-public URL target: {hostname} resolves to {address} "
                 "(pass --allow-private-hosts for intranet or localhost pages)"
             )
+    return list(dict.fromkeys(addresses))
+
+
+def _validate_public_url(url: str) -> tuple[str, list]:
+    """Return the prepared URL and its validated addresses for transport use."""
+    prepared = _prepare_url(url)
+    hostname = parse_url(prepared).host.strip("[]")
+    return prepared, _resolve_public_addresses(hostname)
+
+
+class _PublicConnectionMixin:
+    """Keep urllib3's hostname/TLS handling but connect only to checked IPs."""
+
+    def _new_conn(self):
+        from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
+        from urllib3.util import Timeout
+
+        addresses = _resolve_public_addresses(self._dns_host)
+        error = None
+        for address in addresses:
+            sock = None
+            try:
+                family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
+                sock = socket.socket(family, socket.SOCK_STREAM)
+                for option in self.socket_options or ():
+                    sock.setsockopt(*option)
+                if self.timeout is not Timeout.DEFAULT_TIMEOUT:
+                    sock.settimeout(self.timeout)
+                if self.source_address:
+                    sock.bind(self.source_address)
+                # Numeric addresses go straight to connect; no second DNS lookup.
+                sock.connect((str(address), self.port))
+                sys.audit("http.client.connect", self, self.host, self.port)
+                return sock
+            except OSError as exc:
+                error = exc
+                if sock is not None:
+                    sock.close()
+        if isinstance(error, socket.timeout):
+            raise ConnectTimeoutError(self, f"Connection to {self.host} timed out") from error
+        raise NewConnectionError(self, f"Failed to establish a new connection: {error}") from error
+
+
+def _public_http_adapter():
+    """Build isolated pools without patching requests or urllib3 globally."""
+    from urllib3.connection import HTTPConnection, HTTPSConnection
+    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+
+    class PublicHTTPConnection(_PublicConnectionMixin, HTTPConnection):
+        pass
+
+    class PublicHTTPSConnection(_PublicConnectionMixin, HTTPSConnection):
+        pass
+
+    class PublicHTTPConnectionPool(HTTPConnectionPool):
+        ConnectionCls = PublicHTTPConnection
+
+    class PublicHTTPSConnectionPool(HTTPSConnectionPool):
+        ConnectionCls = PublicHTTPSConnection
+
+    adapter = requests.adapters.HTTPAdapter()
+    adapter.poolmanager.pool_classes_by_scheme = {
+        "http": PublicHTTPConnectionPool,
+        "https": PublicHTTPSConnectionPool,
+    }
+    return adapter
 
 
 def _validate_response_redirect(response, **kwargs) -> None:
     """Check requests redirects before its redirect engine sends the next hop."""
     try:
-        _validate_public_url(response.url)
+        response_url, _ = _validate_public_url(response.url)
         if response.is_redirect:
             # Match requests' decoding of the HTTP Location header.
             location = response.headers["location"].encode("latin1").decode("utf8")
-            _validate_public_url(urljoin(response.url, location))
+            _check_url_characters(location)
+            next_url, _ = _validate_public_url(urljoin(response_url, location))
+            response.headers["location"] = next_url
     except _UnsafeUrlError:
         response.close()
         raise
@@ -151,16 +261,23 @@ def _validate_response_redirect(response, **kwargs) -> None:
 
 def _curl_http_get(url: str, *, headers: dict | None, timeout: int | None,
                    verify: bool, stream: bool):
-    """Follow curl redirects explicitly, retaining scoped response cookies."""
+    """Pin each curl hop with CURLOPT_RESOLVE, retaining Chrome impersonation."""
     cookies = requests.cookies.RequestsCookieJar()
     headers = requests.structures.CaseInsensitiveDict(headers or {})
     max_redirects = requests.models.DEFAULT_REDIRECT_LIMIT
     for redirect_count in range(max_redirects + 1):
-        _validate_public_url(url)
+        url, addresses = _validate_public_url(url)
+        curl_options = {}
+        if not CONFIG["allow_private_hosts"]:
+            target = parse_url(url)
+            port = target.port if target.port is not None else (443 if target.scheme == "https" else 80)
+            # IPv6 addresses need brackets in libcurl's host:port:address list.
+            pinned = ",".join(f"[{ip}]" if ip.version == 6 else str(ip) for ip in addresses)
+            curl_options = {CurlOpt.RESOLVE: [f"{target.host}:{port}:{pinned}"], CurlOpt.PROXY: ""}
         response = curl_requests.get(
             url, headers=headers, timeout=timeout, verify=verify,
             impersonate=_CURL_IMPERSONATE, stream=stream,
-            allow_redirects=False, cookies=cookies,
+            allow_redirects=False, cookies=cookies, curl_options=curl_options, quote=False,
         )
         try:
             _validate_public_url(response.url)
@@ -173,8 +290,8 @@ def _curl_http_get(url: str, *, headers: dict | None, timeout: int | None,
         if not location:
             return response
         try:
-            next_url = urljoin(response.url, location)
-            _validate_public_url(next_url)
+            _check_url_characters(location)
+            next_url, _ = _validate_public_url(urljoin(response.url, location))
             if redirect_count >= max_redirects:
                 raise requests.exceptions.TooManyRedirects(
                     f"Exceeded {max_redirects} redirects.", response=response,
@@ -202,21 +319,21 @@ def _http_get(url: str, *, headers: dict | None = None, timeout: int | None = No
     TLS fingerprint (notably mp.weixin.qq.com). Signature mirrors the subset of
     requests.get() this script actually uses.
     """
-    _validate_public_url(url)
     if curl_requests is not None:
+        return _curl_http_get(
+            url, headers=headers, timeout=timeout, verify=verify, stream=stream,
+        )
+    url, _ = _validate_public_url(url)
+    with requests.Session() as session:
         if not CONFIG["allow_private_hosts"]:
-            return _curl_http_get(
-                url, headers=headers, timeout=timeout, verify=verify, stream=stream,
-            )
-        response = curl_requests.get(url, headers=headers, timeout=timeout,
-                                     verify=verify, impersonate=_CURL_IMPERSONATE,
-                                     stream=stream)
-    else:
-        hooks = None if CONFIG["allow_private_hosts"] else {
-            "response": _validate_response_redirect,
-        }
-        response = requests.get(url, headers=headers, timeout=timeout,
-                                verify=verify, stream=stream, hooks=hooks)
+            session.trust_env = False
+            adapter = _public_http_adapter()
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
+        response = session.get(
+            url, headers=headers, timeout=timeout, verify=verify, stream=stream,
+            hooks={"response": _validate_response_redirect},
+        )
     try:
         _validate_public_url(response.url)
     except _UnsafeUrlError:
@@ -225,37 +342,35 @@ def _http_get(url: str, *, headers: dict | None = None, timeout: int | None = No
     return response
 
 
-def _normalize_charset(charset: str | None) -> str:
-    """Return a Python codec name when the declared charset is usable."""
-    if not charset:
-        return ""
-    charset = charset.strip().strip('"').strip("'").lower()
-    if not charset:
-        return ""
-    try:
-        return codecs.lookup(charset).name
-    except LookupError:
-        return ""
+BODY_SHORTFALL_MIN_CHARS = 200
+BODY_SHORTFALL_RATIO = 0.25
 
 
-def _charset_from_headers(headers: dict) -> str:
-    content_type = headers.get("Content-Type") or headers.get("content-type") or ""
-    match = re.search(r"charset\s*=\s*([^;\s]+)", content_type, re.I)
-    return _normalize_charset(match.group(1)) if match else ""
+def _page_visible_text(soup) -> str:
+    """Return the page's rendered text with scripts, styles, and noscript removed."""
+    for node in soup(["script", "style", "noscript", "template"]):
+        node.decompose()
+    return re.sub(r"\s+", " ", soup.get_text(" ")).strip()
 
 
-def _charset_from_html(raw: bytes) -> str:
-    """Extract a charset declaration from the first chunk of HTML bytes."""
-    head = raw[:8192]
-    patterns = [
-        rb"<meta[^>]+charset=[\"']?\s*([a-zA-Z0-9_\-]+)",
-        rb"<meta[^>]+content=[\"'][^\"']*charset=\s*([a-zA-Z0-9_\-]+)",
-    ]
-    for pattern in patterns:
-        match = re.search(pattern, head, re.I)
-        if match:
-            return _normalize_charset(match.group(1).decode("ascii", "ignore"))
-    return ""
+def _body_shortfall_warning(markdown_text: str, page_text: str) -> str | None:
+    """Warn when the extracted body is a sliver of the text the page shows.
+
+    A content container that the extractor did not recognise yields a short,
+    plausible-looking Markdown file; comparing it against the page's visible
+    text turns that silent loss into a warning the caller can act on.
+    """
+    body_chars = len(re.sub(r"\s+", "", markdown_text))
+    page_chars = len(re.sub(r"\s+", "", page_text))
+    if body_chars >= BODY_SHORTFALL_MIN_CHARS or page_chars < BODY_SHORTFALL_MIN_CHARS * 2:
+        return None
+    if body_chars > page_chars * BODY_SHORTFALL_RATIO:
+        return None
+    return (
+        f"body extraction kept {body_chars} characters while the page shows "
+        f"{page_chars}; the content container was not recognised, so verify "
+        "the Markdown against the page before using it as a source"
+    )
 
 
 def _decode_quality_score(text: str) -> int:
@@ -272,18 +387,22 @@ def _decode_quality_score(text: str) -> int:
 def _decode_response_text(response) -> str:
     """Decode HTTP response bytes without letting guessed encodings override declarations."""
     raw = response.content
-    declared = [
-        _charset_from_headers(response.headers),
-        _charset_from_html(raw),
-    ]
-    if raw.startswith(codecs.BOM_UTF8):
-        declared.insert(0, "utf-8-sig")
-
-    seen = set()
-    declared = [enc for enc in declared if enc and not (enc in seen or seen.add(enc))]
-    for enc in declared:
+    content_type = response.headers.get("Content-Type") or response.headers.get("content-type") or ""
+    media_type = content_type.partition(";")[0].strip().lower()
+    is_html = media_type in ("text/html", "application/xhtml+xml")
+    if not media_type:
+        is_html = not is_plain_text_document(getattr(response, "url", ""), raw[:4096].decode("latin-1"))
+    labels = [bom_encoding(raw), content_type_charset(content_type)]
+    if is_html:
+        labels.append(declared_html_charset(raw))
+    declared = []
+    for label in labels:
+        enc = normalized_charset(label, html=is_html)
+        if not enc or enc in declared:
+            continue
+        declared.append(enc)
         try:
-            return raw.decode(enc)
+            return decode_charset(raw, enc)
         except UnicodeDecodeError:
             continue
 
@@ -295,14 +414,14 @@ def _decode_response_text(response) -> str:
         "gb18030",
         "big5",
     ]:
-        enc = _normalize_charset(enc)
+        enc = normalized_charset(enc, html=is_html)
         if enc and enc not in candidates:
             candidates.append(enc)
 
     decoded = []
     for enc in candidates:
         try:
-            text = raw.decode(enc)
+            text = decode_charset(raw, enc)
         except UnicodeDecodeError:
             continue
         decoded.append((_decode_quality_score(text), enc, text))
@@ -311,6 +430,19 @@ def _decode_response_text(response) -> str:
         decoded.sort(key=lambda item: item[0])
         return decoded[0][2]
 
+    # Every strict decode failed: the page carries a few bad bytes. Keep the
+    # declared charset in the running instead of dropping to UTF-8, and let
+    # the artifact score pick the lossy decode that damages the least text.
+    lossy = []
+    for enc in declared + [enc for enc in candidates if enc not in declared]:
+        try:
+            text = decode_charset(raw, enc, errors="replace")
+        except LookupError:
+            continue
+        lossy.append((_decode_quality_score(text), enc, text))
+    if lossy:
+        lossy.sort(key=lambda item: item[0])
+        return lossy[0][2]
     return raw.decode("utf-8", errors="replace")
 
 try:
@@ -381,13 +513,13 @@ def fetch_url(url: str) -> tuple[str, str]:
     return _decode_response_text(response), response.url
 
 
-def clean_title(title: str) -> str:
-    """Remove common site suffixes from a title."""
+def clean_title(title: str, site_name: str = "") -> str:
+    """Remove only a trailing site name verified by page metadata."""
     if not title:
         return ""
-    # Remove site name suffixes often found in Chinese titles
-    clean = re.sub(r"[-_|].*?(政府|门户|网站|委员会).*$", "", title)
-    return clean.strip()
+    if site_name.strip():
+        title = re.sub(r"\s*[-_|]\s*" + re.escape(site_name.strip()) + r"\s*$", "", title)
+    return title.strip()
 
 
 _FILENAME_TRANSLITERATIONS = str.maketrans({
@@ -472,6 +604,7 @@ def resolve_content_image_url(img: Tag, page_url: str) -> str | None:
         src = value.strip()
         if not src or src.startswith(("data:", "javascript:", "blob:", "#")):
             continue
+        _check_url_characters(src)
         resolved = urljoin(page_url, src)
         parsed = urlparse(resolved)
         if parsed.scheme in {"http", "https"} and parsed.netloc:
@@ -606,8 +739,8 @@ def download_and_rewrite_images(
                 print(f"   [WARN] Skip image {abs_url}: {e}")
                 continue
 
-        rel_path = os.path.join(
-            rel_prefix, saved_name) if rel_prefix else saved_name
+        # Markdown links are URL paths; os.path.join would emit "\" on Windows.
+        rel_path = f"{rel_prefix}/{saved_name}" if rel_prefix else saved_name
         img["src"] = rel_path
         manifest_item = manifest_by_filename.get(saved_name)
         if manifest_item is not None:
@@ -639,7 +772,7 @@ def extract_metadata(soup: BeautifulSoup, url: str) -> dict[str, str]:
 
     # 1. Title
     title_tag = soup.title
-    title = clean_title(title_tag.string if title_tag else "")
+    title = title_tag.get_text() if title_tag else ""
 
     # 2. Meta tags
     metas = {}
@@ -648,6 +781,7 @@ def extract_metadata(soup: BeautifulSoup, url: str) -> dict[str, str]:
         content = meta.get("content")
         if name and content:
             metas[name.lower()] = content.strip()
+    title = clean_title(title, metas.get("og:site_name", ""))
 
     # 3. Date Extraction Strategies
     date = (
@@ -719,37 +853,46 @@ def extract_metadata(soup: BeautifulSoup, url: str) -> dict[str, str]:
 
 def find_main_content(soup: BeautifulSoup) -> Tag | None:
     """Find the most likely main content container in a page."""
-    # 1. Clean up first (remove known clutter)
-    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "noscript", "iframe"]):
+    # Identify explicit body containers before removing page-shell semantics.
+    candidates = []
+    for selector in CONFIG["content_selectors"]:
+        elements = soup.find_all(selector["name"]) if "name" in selector else soup.find_all(**selector)
+        for element in elements:
+            if not any(element is existing for existing in candidates):
+                candidates.append(element)
+    for tag in soup(["script", "style", "nav", "noscript", "template", "iframe"]):
         tag.decompose()
+    for tag in soup(["header", "footer", "aside"]):
+        if not any(tag is body or body in tag.parents for body in candidates):
+            tag.decompose()
+
+    # Keep the original length/score gates: selector matches can be breadcrumbs
+    # or related-story cards. Merge only independently qualified body roots.
+    qualified = []
+    for element in candidates:
+        if element.parent is None:
+            continue
+        text = element.get_text(strip=True)
+        score = len(text) + 2 * len(re.findall(r'[\u4e00-\u9fa5]', text))
+        if len(text) >= 100 and score >= 200:
+            qualified.append(element)
+    candidates = qualified
+    roots = [element for element in candidates if element.parent is not None
+             and not any(parent is other for parent in element.parents for other in candidates)]
+    if roots:
+        if len(roots) == 1:
+            return roots[0]
+        combined = soup.new_tag("div")
+        # find_all gives document order, regardless of selector priority.
+        for element in list(soup.find_all(True)):
+            if any(element is root for root in roots):
+                combined.append(element.extract())
+        return combined
 
     best_element = None
     max_score = 0
 
-    # 2. Strategy A: Check specific classes/ids
-    for selector in CONFIG["content_selectors"]:
-        if "name" in selector:
-            # Tag name match (article, main)
-            elements = soup.find_all(selector["name"])
-        else:
-            # Class or ID match
-            elements = soup.find_all(attrs=selector)
-
-        for el in elements:
-            # Score based on text length and chinese character count
-            text = el.get_text(strip=True)
-            length = len(text)
-            if length < 100:
-                continue
-
-            chinese_count = len(re.findall(r'[\u4e00-\u9fa5]', text))
-            score = length + (chinese_count * 2)
-
-            if score > max_score:
-                max_score = score
-                best_element = el
-
-    # 3. Strategy B: If no specific container found, look for dense text areas with paragraphs
+    # Without explicit containers, retain the existing dense-text fallback.
     if not best_element or max_score < 200:
         for div in soup.find_all("div"):
             p_count = len(div.find_all("p", recursive=False))
@@ -931,6 +1074,43 @@ def simple_html_to_markdown_traversal(
         if node.name in ['script', 'style', 'comment', 'meta', 'link']:
             return ""
 
+        if node.name in {'ol', 'ul'}:
+            items = node.find_all('li', recursive=False)
+            ordered = node.name == 'ol'
+            reversed_list = ordered and node.has_attr('reversed')
+            try:
+                counter = int(node.get('start', len(items) if reversed_list else 1))
+            except (ValueError, TypeError):
+                counter = 1
+            step = -1 if reversed_list else 1
+            numbers = []
+            for item in items:
+                try:
+                    counter = int(item.get('value', counter))
+                except (ValueError, TypeError):
+                    pass
+                numbers.append(counter)
+                counter += step
+            if ordered and (reversed_list or node.get('type', '1') != '1'
+                            or any(b != a + 1 for a, b in zip(numbers, numbers[1:]))):
+                # Markdown cannot represent jumps, reversal, or letter styles.
+                # Resolve links/images first, then retain HTML list semantics.
+                for link in node.find_all('a', href=True):
+                    href = link['href']
+                    if href.lower().startswith('javascript:'):
+                        del link['href']
+                    elif not href.startswith('#') and urlparse(href).scheme.lower() not in {'mailto', 'tel'}:
+                        link['href'] = urljoin(page_url, href)
+                return '\n\n' + str(node) + '\n\n'
+            rendered = []
+            for number, item in zip(numbers, items):
+                body = ''.join(traverse(child) for child in item.children).strip()
+                body_lines = body.splitlines()
+                marker = f'{number}. ' if ordered else '- '
+                indent = ' ' * len(marker)
+                rendered.append(marker + ('\n' + indent).join(body_lines))
+            return '\n\n' + '\n'.join(rendered) + '\n\n'
+
         # Handle Block Elements
         is_block = node.name in ['p', 'div', 'h1', 'h2', 'h3', 'h4',
                                  'h5', 'h6', 'li', 'blockquote', 'pre', 'hr', 'table', 'tr',
@@ -1055,14 +1235,16 @@ def is_plain_text_document(url: str, body: str) -> bool:
 
     A raw file such as ``.../CHANGELOG.md`` on raw.githubusercontent.com is
     already Markdown; running it through the HTML extractor loses the file or
-    fails on a missing body. The URL suffix decides, guarded by the absence of
-    an HTML document tag near the top of the body.
+    fails on a missing body. The URL suffix decides, unless the body itself
+    opens as an HTML document.
     """
     path = urlparse(url).path.lower()
     if not path.endswith(PLAIN_TEXT_SUFFIXES):
         return False
-    head = body[:4096].lower()
-    return "<html" not in head and "<body" not in head and "<!doctype html" not in head
+    # An HTML page starts as one; a README whose code fence shows "<body>" or
+    # "<html>" further down is still Markdown.
+    start = body[:4096].lstrip("\ufeff \t\r\n").lower()
+    return not start.startswith(("<!doctype html", "<html", "<head", "<body"))
 
 
 def _save_plain_text_document(
@@ -1175,6 +1357,10 @@ def _meta_refresh_target(soup: BeautifulSoup, base_url: str) -> str | None:
     return target if urlparse(target).scheme in {"http", "https"} else None
 
 
+# Auto-named outputs claimed in this run; explicit -o paths are not tracked.
+_AUTO_NAMED_OUTPUTS: set[Path] = set()
+
+
 def process_url(
     url: str,
     output_file: str | None = None,
@@ -1223,8 +1409,14 @@ def process_url(
             output_path = output_file
         else:
             base_name = derive_base_name(metadata['title'], url)
-            filename = f"{base_name}.md"
-            output_path = os.path.join(CONFIG["output_dir"], filename)
+            default_path = os.path.join(CONFIG["output_dir"], f"{base_name}.md")
+            # Two pages titled "Report" in one batch used to share Report.md.
+            output_path = str(unique_output_path(
+                Path(CONFIG["output_dir"]), base_name, _AUTO_NAMED_OUTPUTS,
+            ))
+            if output_path != default_path:
+                print(f"   [INFO] Renamed output for {url}: {default_path} -> {output_path} "
+                      "(title collision)")
 
         output_dirname = os.path.dirname(output_path) or "."
         os.makedirs(output_dirname, exist_ok=True)
@@ -1255,6 +1447,11 @@ def process_url(
                 "no readable body text extracted; the page may render its "
                 "content with scripts or link to it elsewhere")
             print(f"   [WARN] {warnings[0]}")
+        else:
+            shortfall = _body_shortfall_warning(markdown_text, _page_visible_text(soup))
+            if shortfall:
+                warnings.append(shortfall)
+                print(f"   [WARN] {shortfall}")
 
         # Construct content
         final_output = []
@@ -1324,6 +1521,7 @@ def main(argv: list[str] | None = None) -> int:
         "-f", "--file", help="File containing URLs (one per line)")
     parser.add_argument("-o", "--output", help="Output file (single URL only)")
     parser.add_argument("-d", "--dir", help="Output directory")
+    parser.add_argument("--reserved-output", action="append", default=[], help=argparse.SUPPRESS)
     parser.add_argument(
         "--emit-result",
         help="On success, write the saved output path as JSON to this file "
@@ -1346,6 +1544,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
+    _AUTO_NAMED_OUTPUTS.clear()
+    _AUTO_NAMED_OUTPUTS.update(Path(path).resolve() for path in args.reserved_output)
     CONFIG["insecure"] = args.insecure
     CONFIG["allow_private_hosts"] = args.allow_private_hosts
     if args.insecure:

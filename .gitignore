@@ -8,3 +8,6 @@ docs/superpowers
 
 # orca-cli local drop zone
 .orca/
+
+# aws-ppt-master personal template library (written by Create Template)
+plugins/aws-ppt-master/skills/aws-ppt-master/templates/local/

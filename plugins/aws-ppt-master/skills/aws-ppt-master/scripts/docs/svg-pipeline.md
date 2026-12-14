@@ -55,8 +55,9 @@ staging transaction, before the editable bundle first appears:
   move to `icons/imported/*.svg`; the asset, placeholder, and v2 inventory all
   declare the fixed `decoration` role. Any subtree containing semantic
   authoring content remains inline;
-- unsupported, text-free, schema-free source ornaments with no semantic marker
-  may become
+- unsupported graphic frames (including SmartArt and OLE) become atomic source
+  proxies, retaining their existing labelled preview. Large text-free,
+  schema-free source ornaments may also become
   `<image data-pptx-source-proxy="native-restore">` references whose hashed SVG
   previews live under `images/source-object-previews/`.
 
@@ -65,8 +66,8 @@ an imported vector asset only when editing that decoration. An unchanged asset
 restores its native source objects; editing the asset rebuilds every slide whose
 placeholder references that vector edit unit. A source proxy remains atomic: leave it unchanged
 to restore the original native PowerPoint object. A complete Slide-local proxy
-may be removed to delete that object; an inherited Master/Layout proxy must
-remain because one flat page cannot delete shared structure. Editing the proxy
+may be removed to delete that object. Every inherited Master/Layout source ref
+must remain unchanged because one flat page cannot edit shared structure. Editing the proxy
 or its preview asset fails round-trip export instead of silently rasterizing or
 flattening the object.
 
@@ -90,7 +91,79 @@ invalid. `svg_to_pptx.py --roundtrip` always reads `authoring-svg-flat/`,
 restores unchanged source refs from `analysis/roundtrip-svg/`, expands imported
 vector edit units from `icons/imported/`, and retains edits/deletions/new
 content without rewriting the bundle. Unchanged slides and resources pass
-through byte-for-byte. A page edit rebuilds that output page; a changed
+through byte-for-byte. Object comparison includes effective ancestor transforms,
+opacity, inherited styles, and enclosing links; changing a proxy's context also
+fails. When an edited shape's text and effective text style still match the
+baseline, unchanged geometry or a pure translation retains its relationship-free
+source `txBody` through the existing fingerprint/relationship checks. This
+preserves the complete text body, including native Office Math, fields,
+numbering, autofit, language, and text effects. Translation may change frame
+x/y without changing width/height, or move the object or its ancestors with
+unchanged effective rotation, flip, and scale. Moving frame, geometry, and
+text coordinates together is also supported: when absolute text positions
+differ, the materializer compares every numeric `text`/`tspan` x/y coordinate
+relative to the frame origin. Relative text positions, text-local transforms,
+and styles remain part of the fingerprint; moving only one line or editing
+text/style never restores stale text over the edit.
+
+Imported text runs retain resolved normal weight/style, no decoration, and full
+opacity as explicit overrides. Editing one run therefore does not make later
+runs inherit the first run's formatting; rebuilt DrawingML writes explicit off
+values for inline overrides while omitted inline properties continue to inherit.
+
+On rebuilt pages, restored source connectors follow surviving Slide-local
+endpoint IDs, including replaced pictures and nested source objects. Deleting
+an endpoint removes only its `stCxn`/`endCxn` attachment and preserves connector
+geometry; reusing the deleted numeric ID does not reconnect it. Generated
+connections follow their own remapped IDs. If an edited endpoint maps to
+multiple objects, export removes that attachment, preserves connector geometry,
+and continues. A warning in stderr and the output page's round-trip report
+`warnings` names the connector, attachment end, and original endpoint ID.
+Reconnect that end to the intended object in PowerPoint, or keep one endpoint
+object in the authoring SVG before the next export.
+
+For imported groups carrying a pure rotation, temporary placeholders for
+unchanged native objects retain that rotation on the group until source XML
+restoration. Replacing a picture href keeps the unedited siblings' native
+geometry and style, including through nested rotation groups.
+
+Width/height or non-translation transform changes continue to rebuild from
+SVG. Whenever a source `txBody` is not restored and its `a14:m` count exceeds
+the remaining formula marker count, including after text or style edits, the
+materializer emits a non-blocking `[ROUNDTRIP][WARNING]` to stderr with the
+output page, SVG filename, object id, and source ref, stating that native
+formulas will become plain text. Its reason is `size/transform-changed` or
+`text-edited`. An unreadable payload has an unknown formula count, produces
+no formula-loss warning, and remains subject to the converter's existing
+payload validation when consumed. The same `native-formula-to-text` diagnostic
+is recorded under each document's `warnings` in the postflight report's
+`source.authoring_roundtrip`; ordinary text and formulas rebuilt from native
+markers do not receive this warning. This does not expand the formula reverse
+import boundary, certify resized text layout/autofit, or change the existing
+POSTFLIGHT quality-gate status.
+
+Native charts rebuilt from edited JSON retain the marker's scoped source shape
+id on the chart `graphicFrame`, just like restored source chart packages.
+For a rebuilt imported frame, `data-pptx-shape-name` takes precedence over the
+payload name. Source animation targets and forced-Morph `!!` names survive.
+Synthesized companion text receives fresh ids and follows the frame as sibling
+shapes without a new wrapper or inherited source name. The frame retains its
+original hierarchy level and `graphicFrame` type. Markers without a source id
+keep generated chart grouping, id allocation, and naming unchanged. Rebuilt
+chart relationships point to the newly generated chart/workbook parts;
+restored packages keep their source parts.
+Data-only edits in older imported workspaces may encounter a normalized chart
+preview containing invisible one-point line segments. Materialization omits
+those segments with a `native-chart-empty-line-segment` warning while preserving
+values, gaps, markers, labels, and the native source package. Reimporting the
+source deck refreshes that stored preview; malformed or edited geometry still
+passes through the ordinary geometry checks.
+New chart part families reserve unused names across the complete export
+(including source/template parts, workbooks, relationships, and ChartEx
+styles/colors); conflicting writes or content types fail with the part path
+and both owners, while identical immutable source dependencies may be reused.
+
+A page edit rebuilds that output page; a changed
 materialized or derived resource rebuilds every output page that references it.
 Changed materialized bytes must still match the source package part's extension
 and Content-Type. Resource hrefs resolve exactly relative to the page or
@@ -143,15 +216,29 @@ An unchanged planned page keeps the source slide XML and receives its own
 relationship graph. Repeated pages clone notes slides, charts, diagrams,
 embeddings, and other private structured parts under unique part names while
 ordinary media may remain shared. An edited copy overlays only its edited
-owners onto its cloned source page. Same-deck slide-jump links follow the
-page-plan contract: a target must map to exactly one output page. An
-omitted or repeated destination is an error; external links remain unchanged.
+owners onto its cloned source page. Inherited same-deck slide jumps retain
+source-page identity through text edits and adoption, then map to the output
+roster. New links and changed destinations use output-page `#slide-N` numbers.
+An inherited target must map to exactly one output page; omitted or repeated
+destinations fail, except that a source self-jump follows its own output copy.
+An adopted link still targets its source destination. Removed/replaced object
+links do not block the source-package preflight; surviving links still do.
+External links remain unchanged.
 Omitting a source slide deliberately drops its private video, audio, or opaque
 native payloads; a kept slide still fails if rebuilding it would discard such
 relationships.
 With a plan present, presentation-level `sectionLst` and custom-show rosters
-are dropped, output `p:sldId` values are renumbered, and the slide count in
-`docProps/app.xml` is updated.
+are dropped, show/range playback selections reset to all output slides, every Master and Layout part is retained, output
+`p:sldId` values are renumbered, and the slide count in `docProps/app.xml` is
+updated. A retained action targeting a removed custom show fails with its
+slide/part and show ID; delivery checking also verifies this semantic closure.
+
+After a slide edit, unused explicit payload relationships are removed before
+package reachability pruning. This removes replaced charts, their workbooks,
+and deleted diagram dependencies. Layout/notes and other implicit structural
+relationships stay. Legacy SmartArt drawing-cache references in live diagram
+data also stay. Delivery checking reports explicit Slide relationships with no
+remaining XML consumer under `relationships.problems`.
 
 Output-page sidecars are keyed by the authoring SVG stem. A repeated copy
 inherits its source row from `animations.json` unless that output stem has its
@@ -164,7 +251,12 @@ notes and an absent file keeps them. Deleting inherited source notes only on a
 copy is not supported in v1. The same output-stem rule applies to narration
 audio.
 
-When a round-trip recorded-narration export omits `--animation-config`, it uses the workspace `animations.json` when present and otherwise applies no sidecar while preserving source motion.
+Imported notes Markdown excludes text in author-hidden notes shapes or groups
+and records a `hidden-notes-content` diagnostic. Unchanged round-trip notes
+still retain their original native XML, including its hidden state; editing a
+visible note does not promote the excluded text into the replacement notes.
+
+When a round-trip recorded-narration export omits `--animation-config`, it reads the workspace `animations.json` the importer wrote; that sidecar is part of the workspace contract, so deleting it fails export rather than restoring source motion.
 
 Narration audio is keyed by the output SVG stem. A copied output page uses its
 own stem-keyed notes when present and otherwise inherits the declared source
@@ -189,17 +281,50 @@ while order, notes, or motion may change; `rebuilt` means visible authoring or
 one of its referenced resources changed.
 Without `-o`, round-trip export names the deck `<workspace-directory-name>_<timestamp>[<flavor-suffix>].pptx` under `exports/`.
 
-Before export, run `python3 scripts/svg_quality_checker.py <workspace> --roundtrip`
+Round-trip export rejects an output that would replace `sources/source.pptx`
+or the original source recorded in `analysis/roundtrip_manifest.json`
+(`source.originalPath`, an absolute path saved by new imports), before writing
+export artifacts. Choose a different output path, such as `exports/revised.pptx`.
+Parent-directory aliases are resolved for this check. A distinct leaf symlink
+or hardlink is still allowed: publishing atomically replaces only that alias
+entry, preserving the source. If atomic replacement fails, export stops without
+copying through the alias; choose a writable local output location. Older
+workspaces without `originalPath` protect the workspace source only; re-import
+the original deck to record its external path. Absolute paths from a different
+operating system do not block a moved workspace and are not compared locally.
+Ordinary Generate export is unaffected.
+
+Before export, run `python3 scripts/svg_quality_checker.py <workspace> --roundtrip --json`
 as the round-trip text-capacity gate. It resolves the output roster from
 `authoring-svg-flat/` and optional `page_plan.json`, then applies the shared
 font-family, font-size, text-width, and canvas metrics only to new text or
 changed source-ref objects. The gate asserts horizontal capacity: it estimates
 single-line width for each positioned line and does not model vertical
-wrapping. Width beyond an explicit ancestor `data-pptx-frame` is blocking;
-overflow against the nearest-rect-sibling fallback is advisory, while bounds
-leaving the page canvas remain blocking. Other advisories remain non-blocking.
+wrapping. Width beyond the nearest owning `data-pptx-frame` (imported) or
+`data-pptx-bounds` (authored) is blocking. Without explicit bounds, only a rect
+in the text's own group containing its anchor can supply an advisory frame;
+page-level decorations and rectangles beside ancestor groups are excluded.
+Bounds leaving the page canvas remain blocking. Other advisories remain non-blocking.
 Unchanged source refs, source proxies, and generated-project-only spec,
 template, canonical-authoring, and resource-manifest checks are excluded.
+
+The checker also enforces the exporter's semantic shape text contract on
+converted content: a `data-pptx-semantic-object="shape"` group may contain at
+most one direct `<text>`, with `data-pptx-frame` on its owner. Multiple lines
+belong in that component's `<tspan>` paragraphs. Ordinary groups are unaffected;
+unchanged native source objects remain excluded. Generate checks the same
+contract.
+
+`--json` writes `validation/svg_quality_report.json`. Both tools fingerprint
+`authoring-svg-flat/*.svg` and the optional `page_plan.json`; changing either
+after validation makes the export receipt `quality_gate=stale`. A current
+report with no blocking errors yields `quality_gate=passed`. Without a report,
+export remains allowed and reports `quality_gate=not-provided`.
+
+`--roundtrip --no-notes` removes all speaker notes slide/master parts, their
+relationships, and Content-Type overrides, including on the identity export
+without a page plan. `pptx_delivery_check.py` reports unreferenced notes parts
+as an advisory.
 
 Regenerate the summary after direct edits that do not pass through one of the
 in-place normalization tools:
@@ -576,12 +701,12 @@ detects later visible edits; it is not a semantic-equivalence proof.
 ## `mirror_template_materialize.py`
 
 Validate and publish one Type A PPTX import workspace as a deterministic
-structured mirror after Template_Designer has reviewed/authored the new compact
-layered SVG:
+structured mirror directly from the importer's layered IR; no per-page edit or
+summary refresh is needed:
 
 ```bash
 python3 scripts/mirror_template_materialize.py \
-  <import_workspace> <template_workspace>
+  <import_workspace> <template_workspace> [--kind deck|layout]
 ```
 
 The command treats `<import_workspace>/authoring-svg/` as the sole visible
@@ -649,9 +774,16 @@ The output routes reusable decoration vectors once to `icons/imported/`, image m
 `images/`, audio and video to their semantic directories, and opaque referenced
 files to `native-payloads/imported/`. The JSON report
 reports payload occurrence, native-record, unique-byte, and compressed-store
-counts and is written to stdout only. The command intentionally does not create
-`templates/design_spec.md`; Template_Designer writes the package-specific rules
-and page roster after publication. This validator/publisher is for Type A mirror,
+counts and is written to stdout only. It also writes a factual Design Spec
+skeleton by default (kind `deck`; choose `--kind layout` for a neutral Layout
+publication). The skeleton records canvas, source slide count, Master/Layout keys,
+picker names, slots, and a Source Preservation Map. Identity and design prose
+remain TODOs; finish them before registration. Resolved workspaces under
+`skills/aws-ppt-master/templates/<kind_dir>/` (built-in) or
+`skills/aws-ppt-master/templates/local/<kind_dir>/` (personal) use `templates/design_spec.md`;
+all other workspaces use `templates/design_spec.<kind>.TODO.md`, even when their
+`templates/` is empty. The `spec_skeleton` receipt records that path.
+See [template-tools.md](template-tools.md#mirror-publication). This validator/publisher is for Type A mirror,
 not `standard` / `fidelity`, loose Type B SVGs, ordinary generation, finalize,
 or export.
 
@@ -756,12 +888,14 @@ Convert project SVGs into PPTX. EMF/WMF images referenced from `svg_output/` are
 
 Each exported object is named after `data-pptx-shape-name`, else its SVG `id` (or `data-name`), else a positional `Group N` / `TextBox N`; forced-Morph `!!` names still win. The PowerPoint Selection and Animation panes therefore read like the source SVG.
 
-The deck language — the lock's `primary_language`, else the first page's root `<svg lang="...">` (Quick's channel), else `--primary-language TAG` — tags base-template default text (new text boxes, master and layout placeholders) and docProps; a right-to-left language also makes those defaults right-to-left and right-aligned, and the theme's script font for that language (`Arab`, `Hebr`, `Thai`, `Deva`, ...) points at the locked face, which a lockless roster takes from its pages. A run of Latin letters inside a non-Latin deck is tagged `en-US`.
+The deck language — the lock's `primary_language`, else the first page's root `<svg lang="...">` (Quick's channel), else `--primary-language TAG` — tags base-template default text (new text boxes, master and layout placeholders) and docProps; a right-to-left language also makes those defaults right-to-left and right-aligned, and the theme's script font for that language (`Arab`, `Hebr`, `Thai`, `Deva`, ...) points at the locked face, which a lockless roster takes from its pages. A run of Latin letters inside a non-Latin deck is tagged `en-US`; the tag is per run, so an English phrase sharing one run with CJK text (both scripts in a single `<text>` with one style) takes the deck language — give it its own `<tspan>` with a distinct attribute when spell-check and hyphenation should treat it as English.
 
 Native formulas use the two markers owned by
 [`native-formula.md`](../../references/native-formula.md). A standalone block
 stores delimiter-free LaTeX in the JSON metadata of
-`<g data-pptx-replace-with="formula">` and exports `m:oMathPara`. A leaf
+`<g data-pptx-replace-with="formula">` and exports `m:oMathPara`. An omitted
+block color or font size uses the first visible preview run's solid color
+or declared size, falling back independently to black and 28 px. A leaf
 `<tspan data-pptx-inline-formula="...">preview</tspan>` inside ordinary text
 exports `m:oMath` in the same DrawingML paragraph as its surrounding runs; it
 inherits computed size and visible solid fill, then uses the project text
@@ -775,9 +909,14 @@ python3 -c "import sys; sys.path.insert(0, 'skills/aws-ppt-master/scripts'); fro
 Matrices, multiline derivations, and other high-structure expressions remain
 blocks. Formula replacement is always active, independent of
 `--native-charts-and-tables`: export replaces only the registered SVG preview
-and writes editable PowerPoint 2010+ Office Math. It emits no formula PNG, media
-relationship, or compatibility fallback, and makes no rendering/editability
-promise for Keynote, WPS, LibreOffice, or another non-PowerPoint client.
+and writes editable PowerPoint 2010+ Office Math in `mc:Choice Requires="a14"`.
+The same `mc:AlternateContent` carries an `mc:Fallback` built from the SVG
+preview as ordinary native shapes (block) or the same text box with the preview
+run in place of the math (inline), with fresh shape ids; no formula PNG or media
+relationship is created. A round-trip shape that restores source Office Math
+from its unchanged txBody gets the same branch from its visible SVG text. Clients without a14 math, such as LibreOffice, show
+that fallback; no rendering/editability promise is made for Keynote, WPS,
+LibreOffice, or another non-PowerPoint client.
 
 ```bash
 python3 scripts/svg_to_pptx.py <project_path>
@@ -878,7 +1017,7 @@ Behavior:
   - `--no-merge`: each dy-stacked line becomes an independent frame with its own placement.
   - Detection is conservative: mixed-layout `<text>` falls back to per-line frames. Use `--reflow-text` only for resizable body copy and `--no-merge` only for independent line objects or absolute line positions.
 - Native release export reads `svg_output/`; `-s <directory>` selects another project-relative SVG source. `-s final` remains an explicit diagnostic comparison against post-processed SVGs and does not change artifact ownership. `--enable-dangerous-nonconforming-svg-export` is a separate, explicitly requested flat compatibility path for either the default or selected source; it forces flat structure, restores no imported source object, and cannot combine with `--roundtrip` or `--quick-generate`.
-- `--roundtrip` accepts only `authoring-svg-flat/` and the source/contracts emitted by `pptx_to_svg.py --roundtrip`; predecessor root sidecars and alternate `-s` inputs fail. It restores unchanged refs from `analysis/roundtrip-svg/`, preserves unchanged Slide XML/relationships and source resources byte-for-byte, rebuilds a page whose authoring changed, and rebuilds every output page that references a changed resource. Closed unchanged chart packages recover exactly; editing their fallback disables stale replacement. Optional root `page_plan.json` uses the versioned deck-plan contract above; the no-plan path remains the identity export. Explicit `-t <effect>` without `--transition-duration` on a source without transitions uses the default duration.
+- `--roundtrip` accepts only `authoring-svg-flat/` and the source/contracts emitted by `pptx_to_svg.py --roundtrip`; predecessor root sidecars and alternate `-s` inputs fail. It restores unchanged refs from `analysis/roundtrip-svg/`, preserves unchanged Slide XML/relationships and source resources byte-for-byte, rebuilds a page whose authoring changed, and rebuilds every output page that references a changed resource. Closed unchanged chart packages recover exactly; editing their fallback disables stale replacement. With `--native-charts-and-tables`, an imported JSON-first chart whose edit changes only numeric data (supported null gaps included), category labels, or series names — types, axis assignments, series/point counts, every non-data JSON field, and its SVG presentation unchanged against the `analysis/roundtrip-svg/` baseline — patches a copy of its source package: only the affected cache entries (`xVal` / `yVal` / `bubbleSize` for XY) and matching workbook cells change (new shared strings when an entry is shared), while `formatCode`, ranges, every other chart byte, and the style/colors/theme-override/workbook relationships stay as imported under independent part names. A data-only edit that cannot be patched safely (workbook reference not a single A1 row or column, formula cell, missing source package) fails with a repair message. Any other chart edit rebuilds from JSON and emits a non-blocking `native-chart-rebuilt` warning listing that object's import diagnostics from `validation/conversion-report.json`; source-only gradients, layouts, text overrides, and extensions can be lost on that path. Optional root `page_plan.json` uses the versioned deck-plan contract above; the no-plan path remains the identity export. Motion fields are compared independently with the import baseline: omitted slide `transition` preserves source motion even when importer defaults say `none`, while changed `defaults.animation` participates in animation replacement. Effect-only changes preserve source `advClick` / `advTm`; explicit advance settings or narration timings replace them. Explicit `-t <effect>` without `--transition-duration` on a source without transitions uses the default duration.
 - `svg_final/` may be opened directly or inserted into PowerPoint as an SVG picture. PowerPoint's manual Convert-to-Shape operation is outside the compatibility contract.
 - On every SVG-authoring route, each file in `svg_output/` is the complete visible
   page-design source. Templates and locks may guide authoring, but finalize/export
@@ -887,9 +1026,9 @@ Behavior:
   inputs and package-level processing.
 - For PPTX template-import workspaces, use `-s svg-flat` when you need a visual round-trip check. The layered `svg/` tree is the machine-readable template source and intentionally does not inline inherited master / layout decoration into each slide.
 - Native mode is strict about unsupported visual SVG elements: if a visual element cannot be represented or safely preserved, export fails with the SVG file, element tag, and position instead of silently dropping content. Dangerous compatibility export first applies the registry in `svg_compatibility.py`; it currently lowers a filter on an otherwise attribute-free one-child group whose child is a supported native filter target. The complete strict preflight then runs normally; every remaining contract, resource, conversion, relationship, or package error still blocks export.
-- Default export omitting `--pptx-structure` reads `spec_lock.md`. Free-design, brand-only, and `template_reuse_scope: style` releases declare `mode: flat`, omit Master/Layout mappings and SVG structure metadata, and materialize one clean project-owned Master plus one Blank Layout from the current lock. Deck/layout templates use `mode: structured` only for `template_reuse_scope: mirror|layout`, with complete unique `pptx_masters` / `pptx_layouts` rosters and one `page_pptx_layouts` assignment per page. A template-backed Layout definition may remain unused by pages and still register in the final package.
+- Default export omitting `--pptx-structure` reads `spec_lock.md`. Free-design, brand-only, and `template_reuse_scope: style` releases declare `mode: flat`, omit Master/Layout mappings and SVG structure metadata, and materialize one clean project-owned Master plus one Blank Layout from the current lock. Deck/layout templates use `mode: structured` only for `template_reuse_scope: mirror|layout`, with explicit registered `pptx_masters` / `pptx_layouts` sets and one `page_pptx_layouts` assignment per page. Only Layouts listed in `pptx_layouts` register; this may be a subset of installed prototypes. Every page assignment must reference that set. An unused prototype registers only when explicitly listed; Quick without a lock registers only Layouts used by its pages. The checker uses the same dependency set for typed chart/table export hints.
 - On structured template routes, every page root repeats Master/Layout keys and picker names. Master/Layout fixed visuals are direct semantic atoms. Ordinary layer `<g>` elements are invalid; one validated compact authored-preset `<g>` emitted by `preset_shape_svg.py` is the sole group exception because it compiles to one native shape.
-- Every visible direct root `<g>` except a compact helper-authored preset atom requires root-coordinate `data-pptx-bounds`; nested bounds are ignored. The text-free preset atom remains top-level when standalone, uses `data-pptx-frame`, and never carries bounds. Frame/native metadata never replaces bounds on any other group; placeholder bounds also define the slot frame. Checker fails ordinary direct-root module pairs whose intersection exceeds `1px` on both axes; complete structured slots, registered structural-role groups, and wholly off-canvas Morph staging groups are excluded, while ordinary Slide-local groups remain checked on structured pages. Checker compares root bounds with `viewBox`, estimable descendant text—including the canonical direct first line plus later positioned tspan form—with its module using DrawingML wrapping headroom, and every estimable visible text carrier directly with the root `viewBox` before that headroom. Images, shapes, paths, `<use>`, effects, and object frames are excluded from module containment. Per side, ≤`1px` is ignored; module overflow ≤`5%` warns and >`5%` fails, while larger page text overflow always fails. Bounds never clip/reflow; unestimable visible text warns. A wholly off-canvas direct-root Morph endpoint may opt out of page containment with `data-pptx-morph-staging="true"`; it still needs valid module bounds, retained Morph uses an explicit pair, and partial overflow remains blocking.
+- Every visible direct root `<g>` except a compact helper-authored preset atom requires root-coordinate `data-pptx-bounds`; nested bounds are ignored. The text-free preset atom remains top-level when standalone, uses `data-pptx-frame`, and never carries bounds. Frame/native metadata never replaces bounds on any other group; placeholder bounds also define the slot frame. Overlapping root-module bounding boxes are allowed for layered graphics (recorded as informational `overlapping_root_bounds`); the checker instead blocks per-line visible text collisions exceeding `1px` across non-exempt root modules and severe same-module collisions (structured slots, registered structural-role groups, wholly off-canvas Morph staging groups, and unchanged mirror source geometry are excluded). Checker compares root bounds with `viewBox`, estimable descendant text—including the canonical direct first line plus later positioned tspan form—with its module using DrawingML wrapping headroom, and every estimable visible text carrier directly with the root `viewBox` before that headroom. Images, shapes, paths, `<use>`, effects, and object frames are excluded from module containment. Per side, ≤`1px` is ignored; module overflow ≤`5%` warns and >`5%` fails, while larger page text overflow always fails. Bounds never clip/reflow; unestimable visible text warns. A wholly off-canvas direct-root Morph endpoint may opt out of page containment with `data-pptx-morph-staging="true"`; it still needs valid module bounds, retained Morph uses an explicit pair, and partial overflow remains blocking.
 - Missing required root bounds fails on final pages/templates and under `--template-mode`; references warn until adapted.
 - On structured template routes, each normal slot is a direct root `<g id>` with semantic type, positive design-zone bounds, and exactly one compatible carrier. Composite `object` slots use explicit proxy binding; zero-slot Layouts are valid. Flat pages keep all SVG objects Slide-local.
 - Flat export maps locked typography/colors into a clean project-owned theme/Master, removes stock content placeholders and unused built-in Layouts, retains only the standard date/footer/slide-number capability hooks, and keeps one Blank Layout without promoting Slide content. Structured export additionally creates one reusable Layout per declared key and reopens the package to verify the full Presentation → Master → Layout → Slide graph, fixed-object order, placeholder identities/bounds, carrier bindings, hidden proxies, and zero-slot Layouts.
@@ -913,7 +1052,7 @@ Behavior:
   - `--recorded-narration audio` prepares PowerPoint's "recorded timings and narrations": every slide must have matching `m4a` / `mp3` / `wav` audio, `ffprobe` must read every duration, and `--animation-trigger on-click` is rejected
   - `--recorded-narration audio` keeps speaker notes, embeds each matching audio file, and writes slide auto-advance timings from page-start lead-in + audio duration + page-tail padding. `--narration-start-floor` and `--narration-padding` are independent optional seconds; their defaults are `0.8` and `0.5`, and the post-transition lead-in is `max(0, start floor - transition duration)`
   - While motion remains enabled, narrated export without an explicit `--animation-config` selects `<project>/narration_animations.json` when either animation sidecar exists; canonical-only cue synchronization therefore blocks until the derived file exists. Narration-independent custom motion explicitly passes `--animation-config animations.json`, even when a derived sidecar also exists
-  - Without animation sidecars, Generate narration may inherit base-report deck motion via `--inherit-motion-from`; direct low-level omission keeps legacy `fade` / no object builds. Use `--no-animations` to remove object/page motion while retaining narration timings
+  - Without animation sidecars, Generate narration may inherit base-report deck motion via `--inherit-motion-from`; direct low-level omission keeps legacy `fade` / no object builds. Use `--no-animations` to remove object/page motion while retaining narration timings and configured slide advances
   - Non-narrated export keeps the existing optional `<project>/animations.json` default
   - Narration timing merges into the existing slide timing DOM. While motion remains enabled, object-animation rows and the resolved page transition are preserved rather than regenerated; inherited `-a none` suppresses object rows, and `--no-animations` removes both motion layers
   - `--narration-audio-dir audio` is the lower-level embedding path: it embeds whatever files match and allows partial audio coverage
@@ -924,7 +1063,7 @@ Behavior:
 - Per-element animation applies to ordinary top-level SVG `<g id="...">` groups; each group is a PowerPoint shape-target anchor, not necessarily one Animation Pane row. Use one group per logical Slide-local content unit rather than targeting a group count
 - For chrome defaults, static role/placeholder overrides, and structural exclusions, see [`animations.md`](../../references/animations.md) §5
 - Start mode is set globally by `--animation-trigger`, mirroring PowerPoint's Start dropdown: `after-previous` (default, cascade with `--animation-stagger` spacing on slide entry), `on-click` (presenter-paced), or `with-previous` (all together on slide entry). A sidecar row may override it with `trigger`; the slide value is only the inherited Start mode
-- `on-click` is for live presentations only; recorded narration rejects every row that resolves to it, including a row with `trigger_shape`, because the tool does not generate object-level click timings
+- `on-click` is for live presentations only; recorded narration rejects every row that resolves to it, including `trigger_shape`, authored `dim` and `hide-on-next-click` after-effects, and preserved native click/interactive timing that could not be reconstructed into the sidecar. Diagnostics identify the output stem, source slide, and shape ids; the tool does not generate object-level click timings
 - Flat SVG roots without top-level groups fall back to at most 8 visible primitives; beyond that, animation is skipped on the slide
 - Per-element animation defaults to `none`. `auto` is opt-in (`-a auto`) and maps
   generic entrance effects from the group's SVG id: information-dense elements
@@ -932,13 +1071,15 @@ Behavior:
   title/takeaway→fade); image-like and unmatched ids rotate through bounded
   entrance pools.
 - `mixed` (legacy) deterministically rotates through the canonical entrance pool; `random` selects from the same entrance pool with a stable seed from the effective deck input. `auto`, `mixed`, and `random` never choose emphasis, motion-path, or exit effects; select an explicit canonical `entrance_*`, `emphasis_*`, `path_*`, or `exit_*` key for those authored duties. `--conversion-trace` records each resolved effect when enabled
-- `--animation-duration` controls the inherited per-row schedule length (default
-  `0.4`); scalable native effects preserve internal timing ratios, while
-  instantaneous presets keep their authored duration. `--animation-stagger`
+- `--animation-duration` sets the requested per-play duration (default
+  `0.4`). Finite non-scalable presets use their authored span (`entrance_appear`
+  takes 1 ms) for scheduling, narration sync and read-back before repeats
+  and auto-reverse. Indefinite emphasis uses the requested span for scheduling.
+  `--animation-stagger`
   supplies the default gap between successive non-trigger-shape rows in
-  `after-previous` mode (default `0.5`)
+  `after-previous` mode (default `0.2`)
 - Optional object-level overrides live in `<project>/animations.json` or a path passed via `--animation-config`; build and validate them with `animation_config.py scaffold|validate`. The scaffold is neutral (`defaults.animation.effect: none`, untouched groups `{}`). A populated group uses either the fully compatible legacy single-effect fields or a non-empty `effects[]`, never both; every `effects[]` row names an explicit effect
-- Transition/object sound remains off by default. After SVG and visual motion are complete and one row has a concrete auditory job, read the complete [`sound-vocabulary.md`](../../templates/sounds/sound-vocabulary.md), then copy only selected ids with `sound_sync.py <project> <namespace>/<sound_id> [...]`; `list --query <term>` is optional exact filtering after that review. `transition.sound` references a project-relative `.wav`; object-animation `sound` accepts the existing `.m4a`/`.mp3`/`.wav` path contract, while bundled selections use the synced project-relative `.wav`. With no selected cue, do not create `<project>/sounds/`. Export never resolves ids or reads `templates/sounds/` directly
+- Transition/object sound remains off by default. After SVG and visual motion are complete and one row has a concrete auditory job, read the complete [`sound-vocabulary.md`](../../templates/sounds/sound-vocabulary.md), then copy only selected ids with `sound_sync.py <project> <namespace>/<sound_id> [...]`; `list --query <term>` is optional exact filtering after that review. `transition.sound` references a project-relative `.wav`; object-animation `sound` accepts the existing `.m4a`/`.mp3`/`.wav` path contract, while bundled selections use the synced project-relative `.wav`. With no selected cue, do not create `<project>/sounds/`. Export never resolves ids or reads `templates/sounds/` directly. Generated cues require complete PCM samples or a decodable audio frame (ffprobe for compressed streams and RF64)
 - One `effects[]` row becomes one Animation Pane record on the group's shape target. Each row may independently set sequence `order`, `delay`, `duration`, `trigger`, and `trigger_shape`; ordinary rows use page-wide order, while `trigger_shape` rows keep relative order in separate interactive sequences and imply `on-click`
 - Animation configuration is strict: unknown effects/modes/triggers, invalid finite/range/order values, missing slides/groups, and structural-layer targets fail export without fallback or silent omission
 - Generated export reads every slide back and verifies animation row order, including repeated rows on one shape target, trigger, shape target, resolved effect tuple and native behavior signature, duration, and offset. Package validation then checks timing placement, `p:cTn` ids, and `p:spTgt` references before publication
@@ -981,9 +1122,16 @@ Behind [`native-formula.md`](../../references/native-formula.md) §3. The compil
 
 **Normalization**: `\dfrac` / `\tfrac`, `\dbinom` / `\tbinom`, and continued-fraction alignment normalize to the corresponding OMML structure; explicit big-delimiter grades become auto-sizing delimiters; `\mathscr` → `\mathcal`; `smallmatrix` → `matrix`; array columns become centered; style/size commands and equation tags are accepted but not stored. Color is stored in generated formula runs and structural control properties; `\boldsymbol` / `\bm` applies bold-italic to structural control glyphs.
 
+The compiler validates its output against the closed OMML grammar before
+marker-level defaults are applied.
+The block and inline builders then merge marker-level run/control styles;
+the inline exporter can emit theme colors and alpha in that styled OMML.
+The import-only normalization and transparency boundary are owned by
+[`conversion.md`, Native formula reverse import](conversion.md#native-formula-reverse-import).
+
 **Fail-closed**: unknown commands or environments, Microsoft's explicitly unsupported commands, unsupported mhchem arrows, unescaped `%` comments, invalid macros, and resource-limit overflow block conversion — stricter than Microsoft 365's literal-text passthrough and macro-limit behavior.
 
-**Compatibility**: the package uses standard editable Office Math and keeps the PowerPoint 2010+ target; the executable profile is pinned to the documentation versions above. Repository verification covers compilation, OMML structure, and PPTX packaging, not a Microsoft 365 UI rendering/editability certification. Earlier PowerPoint versions are not the source-profile baseline; WPS, Keynote, LibreOffice, and other clients receive no embedded fallback. Reverse import is described in [`conversion.md`](conversion.md#native-formula-reverse-import).
+**Compatibility**: the package uses standard editable Office Math and keeps the PowerPoint 2010+ target; the executable profile is pinned to the documentation versions above. Repository verification covers compilation, OMML structure, and PPTX packaging, not a Microsoft 365 UI rendering/editability certification. Earlier PowerPoint versions are not the source-profile baseline; WPS, Keynote, LibreOffice, and other clients receive only the native-shape preview fallback. Reverse import is described in [`conversion.md`](conversion.md#native-formula-reverse-import).
 
 ## `visual_review.py`
 
@@ -1015,12 +1163,48 @@ Requirements:
 
 ## Measuring, wrapping, and calibrating text before authoring
 
+Ordinary generated text frames preserve the SVG's first-line baseline using
+`svg_to_pptx/drawingml/text_baseline.py` and the bundled `font_metrics.json`.
+The metric table records numeric OpenType fields and source-font versions;
+export never reads installed fonts. The selected style uses `typo` metrics
+when `USE_TYPO_METRICS` is set, otherwise `win` metrics. Missing italic styles
+keep the matching bold face when present, then fall back to regular metrics;
+missing faces use an ascent ratio of 0.8. Font aliases resolve through the
+same mapping as emitted text runs.
+
+The first visual line combines the largest size-adjusted ascent and descent
+of its active Latin/CJK faces. Default spacing uses a 1.2-times-font-size
+line height; explicit `spcPts` spacing has a separate first-baseline model,
+including its transition at the natural line height. The renderer rounds
+explicit spacing and the final offset to whole points; the authored `spcPts`
+value stays intact. Preserved line breaks carry the preceding run's font
+properties so presentation defaults do not change line metrics. This behavior
+was measured in PowerPoint for Mac 16.113.2; other renderers and font versions
+can differ. SVG glyph bounds and checker measurements are not PPT frame offsets.
+
+Ordinary horizontal PPTX text imports use the same baseline model with font
+roles resolved from the source DrawingML, including theme fonts, and carry
+`data-pptx-text-baseline="metrics-v1"` on the SVG text element.
+Fixed line advances remain absolute; percentage spacing scales the natural
+line height, with 100% equivalent to the default spacing. Baseline coordinates
+retain enough precision to avoid accumulating inset drift on repeated edits.
+The marker survives line splitting and semantic-shape projection. When marked text is
+rebuilt inside an exact `data-pptx-frame`, export subtracts the shared baseline
+offset from the SVG y coordinate before reconstructing the top inset. Unmarked
+exact-frame text retains the earlier `0.85 * font-size` convention, so existing
+round-trip workspaces do not require migration. Unchanged source text bodies
+still restore their original XML. Native math, baseline-shifted runs, and
+vertical text retain their separate positioning models.
+
 `text_measure.py` imports the same single-line DrawingML width estimator used by
 the SVG quality checker.
-Use Arial, Times New Roman, Georgia, Verdana, or Calibri for bundled per-glyph
-advance measurements from `svg_to_pptx/drawingml/font_advances.json` in regular,
-bold, italic, and bold-italic styles. Expect other families to keep the
-class-average estimate, with the existing fixed advances for monospaced faces.
+Use Arial, Times New Roman, Georgia, Verdana, Calibri, Cambria, Trebuchet MS, or
+Garamond for bundled per-glyph advance measurements from
+`svg_to_pptx/drawingml/font_advances.json` in regular, bold, italic, and
+bold-italic styles; Tahoma and Segoe UI carry regular and bold only (Segoe UI is
+measured from Selawik, Microsoft's OFL metric-compatible replacement). Expect a
+missing style or another family to keep the class-average estimate, with the
+existing fixed advances for monospaced faces.
 
 - `measure` prints one `width<TAB>text` line per input, or a JSON array with
   `--json`.
@@ -1204,6 +1388,11 @@ Positioned `x`/`y`/nonzero `dy` rows keep the existing split/preserve/reflow
 behavior. A row starter's `dx` is consumed by its resolved line position;
 later inline scalar `dx` stays with its run through flattening.
 
+Split rows retain text names, roles, classes and visibility. The first row
+keeps the original text id; later rows use collision-free `-line-N` ids.
+Inline anchors and id-bearing tspans survive splitting. These preservation
+rules do not broaden the native Generate authoring gate.
+
 Native export represents inline `dx` with a separate NBSP run before the
 affected text. Its `a:rPr@spc`, in hundredths of a point, is
 `round(75 * (dx_px - estimated_space_width_px))`. The space estimate uses the
@@ -1250,6 +1439,14 @@ Replaces project-local `<use data-icon="library/name" .../>` placeholders with
 SVG paths. The exact case-sensitive file must exist under the workspace
 `icons/`; bare, aliased, template-source, and unsynced references fail. Use
 this only for manual checks outside `finalize_svg.py`.
+
+The replacement group retains the placeholder's id, class, style, opacity,
+visibility, clipping/filter context, and `data-pptx-*` / `data-edit-*`
+attributes. Hidden icon placeholders therefore remain hidden after embedding.
+Internal icon IDs receive a deterministic prefix for each instance, avoiding
+existing page IDs; local `url(#id)` and `href` references are rewritten together.
+This isolation also applies to editor previews and native in-memory expansion.
+An invalid icon XML error requires repairing that project-local icon before retrying.
 
 ## SVG Compatibility Contract
 

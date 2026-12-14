@@ -63,7 +63,10 @@ def _project_authoring_directory(
 ) -> int:
     """Create one compact, readable authoring bundle in the transaction."""
     from extract_svg_assets import extract_directory
-    from svg_authoring_view import project_svg_batch
+    from svg_authoring_view import (
+        project_svg_batch,
+        refresh_initial_authoring_manifest,
+    )
 
     source_root = staged_dir / source_dir
     authoring_root = staged_dir / output_dir
@@ -96,6 +99,7 @@ def _project_authoring_directory(
         ),
         reuse_inventory_path=reuse_inventory_path,
     )
+    refresh_initial_authoring_manifest(authoring_root)
     return len(reports)
 
 
@@ -376,7 +380,7 @@ def main() -> int:
             print(
                 "Source structure assessment: "
                 f"{native_structure['strategy']['recommendedMode']}; "
-                "create-template rebuilds explicit SVG structure"
+                "create-template supports authored structure or unchanged mirror publication"
             )
         return 0
     finally:

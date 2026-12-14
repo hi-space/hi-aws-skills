@@ -1,6 +1,6 @@
 # aws-ppt-master
 
-[ppt-master](https://github.com/hugohe3/ppt-master) 6.3.2 를 포크해 AWS 기술 발표 자료 제작에 맞춘 Claude Code 플러그인입니다.
+[ppt-master](https://github.com/hugohe3/ppt-master) 7.0.0 을 기준으로 포크해 AWS 기술 발표 자료 제작에 맞춘 Claude Code 플러그인입니다.
 Markdown·문서·URL·주제에서 **네이티브로 편집 가능한 PPTX**(실제 DrawingML 도형·텍스트·표·차트·애니메이션)를 만듭니다.
 
 원본과 다른 점
@@ -68,7 +68,7 @@ python3 skills/aws-ppt-master/scripts/image_gen.py "flat illustration of a robot
 
 ## English
 
-AWS-flavoured fork of ppt-master 6.3.2. Only external model call: Amazon Bedrock (Stability AI Stable Image). Removed narration/TTS/video, stock image search, watermark removal, and the upstream integrity gate. Added `pptx_qa_check.py` (layout + Korean/English copy-voice QA) and a 304-icon AWS service icon library. Install with the two `/plugin` commands above, then `pip install -r requirements.txt` and enable Stability model access in Bedrock.
+AWS-flavoured fork of ppt-master 7.0.0. Only external model call: Amazon Bedrock (Stability AI Stable Image). Removed narration/TTS/video, stock image search, watermark removal, and the upstream integrity gate. Added `pptx_qa_check.py` (layout + Korean/English copy-voice QA) and a 304-icon AWS service icon library. Install with the two `/plugin` commands above, then `pip install -r requirements.txt` and enable Stability model access in Bedrock.
 
 ## License
 

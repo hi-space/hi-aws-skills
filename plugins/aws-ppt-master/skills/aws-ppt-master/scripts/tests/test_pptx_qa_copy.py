@@ -170,6 +170,108 @@ def collect_failures():
     return failures
 
 
+# ── Rule 1b: title form, Rule 4e: approximated figures ─────────────────
+
+# (label, title text, title pt, body text, expect a title warning)
+TITLE_CASES = [
+    ("sentence title 니다", "유휴 GPU를 줄여 월 2,200만원이 남습니다", 32, "배치 작업을 야간으로 옮김", True),
+    ("sentence title 했다", "네 가지 방법으로 비용을 낮췄다", 32, "스팟 인스턴스 전환", True),
+    ("sentence title 요", "작은 서비스부터 옮겨 보세요", 32, "첫 대상: 알림 서비스", True),
+    ("noun title", "유휴 GPU 감축으로 월 2,200만원 절감", 32, "배치 작업을 야간으로 옮겼습니다", False),
+    ("noun ending in 요", "GPU 증설 필요", 32, "현재 사용률 92%", False),
+    ("noun ending in 다 lookalike", "수요 예측 개요", 32, "분기별 수요 변화", False),
+    ("number title", "수동 재실행 0회", 32, "전환 후 3개월 기준", False),
+    ("english sentence", "We cut idle GPU time from 18% to 7%.", 32, "Batch jobs moved to nights", True),
+    ("english noun phrase", "Idle GPU time down from 18% to 7%", 32, "Batch jobs moved to nights", False),
+    # body sentences are not titles: the large line decides
+    ("sentence body only", "월 2,200만원 절감", 32, "배치 작업을 야간으로 옮겼습니다", False),
+    # below the title size floor nothing is treated as a title
+    ("small heading", "비용을 낮췄습니다", 20, "스팟 전환", False),
+]
+
+APPROX_CASES = [
+    ("약 N", "응답 시간을 약 40% 줄였습니다", True),
+    ("N여 개", "40여 개 서비스를 옮겼습니다", True),
+    ("N 정도", "전환에 3주 정도 걸렸습니다", True),
+    ("절반 가까이", "장애 건수가 절반 가까이 줄었습니다", True),
+    ("exact figure", "응답 시간을 38% 줄였습니다", False),
+    ("약속 is not 약", "약속한 일정에 3개 서비스를 옮겼습니다", False),
+    ("정도 as a noun", "영향 정도를 3단계로 나눴습니다", False),
+]
+
+
+def _two_box_deck(cases):
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.33), Inches(7.5)
+    layout = prs.slide_layouts[6] if len(prs.slide_layouts) > 6 else prs.slide_layouts[0]
+    for _, title, pt, body, _ in cases:
+        s = prs.slides.add_slide(layout)
+        for text, size, top in ((title, pt, 0.6), (body, 16, 2.4)):
+            run = s.shapes.add_textbox(Inches(1), Inches(top), Inches(11), Inches(1.2)) \
+                .text_frame.paragraphs[0].add_run()
+            run.text = text
+            run.font.size = Pt(size)
+    return prs
+
+
+def _issues_by_slide(prs):
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "t.pptx"
+        prs.save(path)
+        issues = qv.check_ai_copy(qv.Presentation(str(path)))
+    by = {}
+    for i in issues:
+        by.setdefault(i.slide_num, []).append(i.message)
+    return by
+
+
+class TitleFormTests(unittest.TestCase):
+    def test_sentence_titles_warn_and_noun_titles_pass(self) -> None:
+        by = _issues_by_slide(_two_box_deck(TITLE_CASES))
+        for n, (label, _, _, _, expected) in enumerate(TITLE_CASES, 1):
+            with self.subTest(label):
+                got = any("title written as a full sentence" in m for m in by.get(n, []))
+                self.assertEqual(got, expected)
+
+    def test_single_line_slide_has_no_title(self) -> None:
+        prs = build_deck([("lone", "반기 클라우드 비용을 18% 절감했습니다", None, "clean")])
+        self.assertEqual(_issues_by_slide(prs), {})
+
+
+class GroupedTextTests(unittest.TestCase):
+    """svg_to_pptx puts slide text inside group shapes; the check must read it."""
+
+    def _grouped(self, title, body):
+        prs = Presentation()
+        layout = prs.slide_layouts[6] if len(prs.slide_layouts) > 6 else prs.slide_layouts[0]
+        s = prs.slides.add_slide(layout)
+        inner = s.shapes.add_group_shape().shapes.add_group_shape()
+        for text, size, top in ((title, 28, 0.5), (body, 16, 2.0), ("91.0%", 54, 3.5)):
+            run = inner.shapes.add_textbox(Inches(1), Inches(top), Inches(8), Inches(1)) \
+                .text_frame.paragraphs[0].add_run()
+            run.text = text
+            run.font.size = Pt(size)
+        return prs
+
+    def test_banned_copy_inside_nested_groups_is_found(self) -> None:
+        by = _issues_by_slide(self._grouped("배포 주기 단축", "배포 주기는 하루 — 승인은 자동입니다"))
+        self.assertTrue(any("dash" in m.lower() for m in by.get(1, [])), by)
+
+    def test_title_is_found_beside_a_larger_kpi_figure(self) -> None:
+        by = _issues_by_slide(self._grouped("인식 정확도가 91.0%로 올랐습니다", "평가 200건 기준"))
+        self.assertTrue(any("title written as a full sentence" in m for m in by.get(1, [])), by)
+
+
+class ApproximationTests(unittest.TestCase):
+    def test_approximated_figures_warn(self) -> None:
+        prs = build_deck([(label, text, None, "") for label, text, _ in APPROX_CASES])
+        by = _issues_by_slide(prs)
+        for n, (label, _, expected) in enumerate(APPROX_CASES, 1):
+            with self.subTest(label):
+                got = any("approximated figure" in m for m in by.get(n, []))
+                self.assertEqual(got, expected)
+
+
 class CopyVoiceTests(unittest.TestCase):
     def test_all_cases(self) -> None:
         failures = collect_failures()

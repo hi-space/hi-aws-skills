@@ -7,6 +7,7 @@ import base64
 import binascii
 import copy
 import hashlib
+import io
 import json
 import math
 import posixpath
@@ -30,6 +31,7 @@ from authoring_roundtrip import (  # noqa: E402
     RoundtripPage,
     is_flat_authoring_bundle,
     materialize_flat_authoring_roundtrip,
+    roundtrip_source_fingerprint,
 )
 from console_encoding import configure_utf8_stdio  # noqa: E402
 from language_tags import (  # noqa: E402
@@ -42,11 +44,22 @@ from pptx_embedded_fonts import (  # noqa: E402
     EmbeddedFontError,
     load_embedded_font_bundle,
 )
+from pptx_ooxml.ooxml import (  # noqa: E402
+    C14_NS,
+    C16_NS,
+    C16R2_NS,
+    CT_NS,
+    MC_NS,
+    NS,
+    P14_NS,
+)
 from pptx_animations import (  # noqa: E402
     ANIMATIONS,
+    after_effect_requires_click,
     animation_seconds_to_milliseconds,
     normalize_animation_effect,
     normalize_animation_trigger,
+    read_slide_click_dependencies,
 )
 from pptx_transitions import (  # noqa: E402
     DEFAULT_TRANSITION_DURATION,
@@ -65,8 +78,10 @@ from pptx_workspace import (  # noqa: E402
     native_structure_path,
     slide_animation_config_sha256,
     source_pptx_path,
+    validate_roundtrip_output_path,
     workspace_resource_specs,
 )
+from slide_roster import discover_slide_svgs  # noqa: E402
 
 configure_utf8_stdio()
 
@@ -78,7 +93,7 @@ if __package__ in {None, ''}:
     sys.modules.setdefault('svg_to_pptx', package)
     __package__ = 'svg_to_pptx'
 
-from .dimensions import CANVAS_FORMATS, get_project_info
+from .dimensions import CANVAS_FORMATS, NAMESPACES, get_project_info
 from .discovery import NotesFileReadError, find_notes_files, find_svg_files
 from .builder import RoundtripSlidePatch, create_pptx_with_native_svg
 from ..native_objects import (
@@ -87,7 +102,19 @@ from ..native_objects import (
     native_replacement_kind,
     native_replacement_status,
 )
-from ..native_objects.marker_status import native_marker_release_block_reason
+from ..native_objects.marker_attributes import native_json_is_authoritative
+from ..native_objects.marker_common import (
+    CHART_REL_TYPE,
+    CHART_URI,
+    CHARTEX_REL_TYPE,
+    CHARTEX_URI,
+    PACKAGE_REL_TYPE,
+)
+from ..native_objects.marker_status import (
+    collect_active_native_markers,
+    native_marker_release_block_reason,
+    reconcile_design_spec_native_ready,
+)
 from ..drawingml.theme_colors import (
     ThemeColorError,
     ThemeColorSpec,
@@ -128,9 +155,11 @@ from .template_structure import (
     template_prototype_errors,
 )
 from ..animation_config import (
-    animation_group_effect_entries,
     load_animation_config,
+    ordered_animation_effects,
+    resolve_morph_pairs,
     resolve_slide_animation_config,
+    scan_svg_targets,
     validate_animation_config,
     validate_animation_config_errors,
     validate_transition_config,
@@ -436,6 +465,18 @@ def _roundtrip_passthrough_candidates(
         current_animation_config,
         pages,
     )
+    # Explicit identity edits also touch the source endpoint, whose own motion
+    # row may still match the import baseline. Classify both ends as patches.
+    morph_slides = {
+        stem
+        for pair in resolve_morph_pairs(
+            [page.svg_stem for page in pages], expanded_animation_config,
+        )
+        for stem in (pair.source_slide, pair.destination_slide)
+    }
+    candidates.difference_update(
+        page.output_index for page in pages if page.svg_stem in morph_slides
+    )
     pages_by_output = {page.output_index: page for page in pages}
     for index in tuple(candidates):
         page = pages_by_output[index]
@@ -502,6 +543,7 @@ def _roundtrip_slide_patches(
     force_transition_replaced: bool,
     force_animation_changed: bool,
     force_notes_changed: bool,
+    force_advance_changed: bool = False,
 ) -> dict[int, RoundtripSlidePatch]:
     """Build strict source-overlay metadata for edited authoring slides."""
     if authoring_report is None:
@@ -538,10 +580,20 @@ def _roundtrip_slide_patches(
         animation_config,
         pages,
     )
-    animation_defaults = _as_dict(animation_config.get("defaults"))
-    default_transition_config = _as_dict(
-        animation_defaults.get("transition")
-    )
+    baseline = animation.get("baseline")
+    if not isinstance(baseline, dict):
+        # Older workspaces stored only a combined hash. Recover their import
+        # projection in memory from the immutable source, without publishing it.
+        from pptx_to_svg.converter import ConvertOptions, convert_pptx_to_svg
+
+        baseline = convert_pptx_to_svg(
+            source_pptx_path(project_path),
+            options=ConvertOptions(inheritance_mode="both", roundtrip=True),
+        ).animation_config
+    animation_defaults = _as_dict(_as_dict(animation_config.get("defaults")).get("animation"))
+    baseline_defaults = _as_dict(_as_dict(baseline.get("defaults")).get("animation"))
+    defaults_transition = _as_dict(_as_dict(animation_config.get("defaults")).get("transition"))
+    baseline_defaults_transition = _as_dict(_as_dict(baseline.get("defaults")).get("transition"))
 
     documents = authoring_report.get("documents")
     if not isinstance(documents, list):
@@ -573,45 +625,40 @@ def _roundtrip_slide_patches(
                 f"Round-trip manifest has no source slide {page.source_slide} "
                 "for authoring overlay"
             )
-        expected_animation = row.get("animationSha256")
-        if not isinstance(expected_animation, str):
-            raise RuntimeError(
-                f"Round-trip manifest slide {page.source_slide} lacks "
-                "animationSha256"
-            )
-        sidecar_changed = (
-            slide_animation_config_sha256(
-                animation_config,
-                page.svg_stem,
-            )
-            != expected_animation
-        )
         slide_config = _as_dict(
             _as_dict(animation_config.get("slides")).get(page.svg_stem)
         )
+        baseline_slide = _as_dict(
+            _as_dict(baseline.get("slides")).get(Path(page.source_svg_name).stem)
+        )
         slide_transition_config = _as_dict(slide_config.get("transition"))
-        effective_transition_config = resolve_slide_animation_config(
-            default_transition_config,
-            slide_transition_config,
-        )
-        sidecar_transition_applies = (
-            bool(default_transition_config)
-            or "transition" in slide_config
-        )
-        transition_changed = force_transition_changed or (
-            sidecar_changed and sidecar_transition_applies
-        )
-        transition_replaced = force_transition_replaced or (
-            sidecar_changed
-            and sidecar_transition_applies
-            and any(
-                key in effective_transition_config
-                for key in ("effect", "effect_options", "duration", "sound")
+        baseline_transition = _as_dict(baseline_slide.get("transition"))
+        def _transition_key_changed(key: str) -> bool:
+            # A slide row wins; otherwise a user-edited default (different from
+            # the import baseline default) is a deck-wide request.
+            if key in slide_transition_config:
+                return slide_transition_config[key] != baseline_transition.get(key)
+            return (
+                key in defaults_transition
+                and defaults_transition[key] != baseline_defaults_transition.get(key)
             )
+
+        transition_replaced = force_transition_replaced or any(
+            _transition_key_changed(key)
+            for key in ("effect", "effect_options", "duration", "sound")
         )
+        advance_changed = force_advance_changed or _transition_key_changed("auto_advance")
+        transition_changed = force_transition_changed or transition_replaced or advance_changed
         animation_changed = force_animation_changed or (
-            sidecar_changed
-            and any(key in slide_config for key in ("animation", "groups"))
+            (
+                ("animation" in slide_config or animation_defaults != baseline_defaults)
+                and resolve_slide_animation_config(animation_defaults, _as_dict(slide_config.get("animation")))
+                != resolve_slide_animation_config(baseline_defaults, _as_dict(baseline_slide.get("animation")))
+            )
+            or (
+                "groups" in slide_config
+                and _as_dict(slide_config.get("groups")) != _as_dict(baseline_slide.get("groups"))
+            )
         )
         motion_changed = (
             force_motion_changed
@@ -637,6 +684,7 @@ def _roundtrip_slide_patches(
             or raw.get("defs_changed") is True
         )
         patches[index] = RoundtripSlidePatch(
+            warnings=raw.setdefault("warnings", []),
             source_ref_ids=_ref_set("source_ref_ids"),
             edited_ref_ids=_ref_set("edited_ref_ids"),
             deleted_ref_ids=_ref_set("deleted_ref_ids"),
@@ -649,6 +697,7 @@ def _roundtrip_slide_patches(
             transition_changed=transition_changed,
             transition_replaced=transition_replaced,
             animation_changed=animation_changed,
+            advance_changed=advance_changed,
             notes_changed=(
                 force_notes_changed
                 or _roundtrip_note_changed(project_path, row, page)
@@ -1111,6 +1160,10 @@ class _PostflightReceipt:
     quality_gate: str
     slide_count: int
     warnings: tuple[str, ...]
+    native_charts: int = 0
+    native_tables: int = 0
+    native_workbooks: int = 0
+    native_objects_requested: bool = False
 
 
 def _font_stack_is_generic_only(stack: str) -> bool:
@@ -1126,11 +1179,169 @@ def _font_stack_is_generic_only(stack: str) -> bool:
     )
 
 
-def _package_part_counts(pptx_path: Path) -> dict[str, object]:
+_POSTFLIGHT_NAMESPACES = frozenset({
+    *NS.values(), *NAMESPACES.values(), CHARTEX_URI, C14_NS, C16_NS, C16R2_NS, P14_NS,
+    'http://schemas.microsoft.com/office/drawing/2012/chart',
+    'http://schemas.microsoft.com/office/drawing/2010/main',
+    'http://schemas.microsoft.com/office/powerpoint/2012/main',
+})
+
+
+def _active_ooxml_root(raw: bytes) -> ET.Element:
+    """Resolve Choice prefixes in their lexical scope before ElementTree drops them."""
+    bindings: list[tuple[str, str]] = []
+    supported: set[ET.Element] = set()
+    parser = ET.iterparse(io.BytesIO(raw), events=('start-ns', 'end-ns', 'end'))
+    for event, item in parser:
+        if event == 'start-ns':
+            bindings.append(item)
+        elif event == 'end-ns':
+            bindings.pop()
+        elif item.tag == f'{{{MC_NS}}}Choice':
+            prefixes = item.get('Requires', '').split()
+            scope = dict(bindings)
+            if prefixes and all(scope.get(prefix) in _POSTFLIGHT_NAMESPACES for prefix in prefixes):
+                supported.add(item)
+        elif item.tag == f'{{{MC_NS}}}AlternateContent':
+            selected = next((child for child in item if child in supported), None)
+            if selected is None:
+                selected = item.find(f'{{{MC_NS}}}Fallback')
+            item[:] = [selected] if selected is not None else []
+    return parser.root
+
+
+def _is_embedded_workbook(archive: zipfile.ZipFile, target: str) -> bool:
+    """Follow the XLSX package root to a workbook with a reachable worksheet."""
+    if not target.lower().endswith('.xlsx'):
+        return False
+    sheet_ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    main_type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive.read(target))) as book:
+            names = set(book.namelist())
+            roots = _resolve_ooxml_rels(book, '', names)
+            parts = [part for part, rel in roots.values() if rel == f"{NS['r']}/officeDocument"]
+            if len(parts) != 1:
+                return False
+            part = parts[0]
+            content_types = ET.fromstring(book.read('[Content_Types].xml'))
+            if not any(
+                item.get('PartName') == '/' + part and item.get('ContentType') == main_type
+                for item in content_types.findall(f'{{{CT_NS}}}Override')
+            ):
+                return False
+            root = ET.fromstring(book.read(part))
+            if root.tag != f'{{{sheet_ns}}}workbook':
+                return False
+            rels = _resolve_ooxml_rels(book, part, names)
+            for sheet in root.findall(f'{{{sheet_ns}}}sheets/{{{sheet_ns}}}sheet'):
+                rid = sheet.get(f"{{{NS['r']}}}id")
+                if rid in rels:
+                    path, rel = rels[rid]
+                    if path in names and rel == f"{NS['r']}/worksheet":
+                        return True
+            return False
+    except (KeyError, ET.ParseError, zipfile.BadZipFile, RuntimeError, OSError):
+        return False
+
+
+def _resolve_ooxml_rels(
+    archive: zipfile.ZipFile,
+    part_path: str,
+    name_set: set[str],
+) -> dict[str, tuple[str, str]]:
+    """Map relationship Ids on ``part_path`` to ``(target_part, rel_type)``."""
+    base_dir = posixpath.dirname(part_path)
+    rels_path = posixpath.join(
+        base_dir, '_rels', f'{posixpath.basename(part_path)}.rels'
+    )
+    if rels_path not in name_set:
+        return {}
+    try:
+        rels_root = ET.fromstring(archive.read(rels_path))
+    except (ET.ParseError, KeyError):
+        return {}
+    rels_tag = '{http://schemas.openxmlformats.org/package/2006/relationships}Relationship'
+    resolved: dict[str, tuple[str, str]] = {}
+    for rel in rels_root.iter(rels_tag):
+        if (rel.get('TargetMode') or '').lower() == 'external':
+            continue
+        rel_id = rel.get('Id')
+        target = rel.get('Target')
+        rel_type = rel.get('Type') or ''
+        if not rel_id or not target:
+            continue
+        if target.startswith('/'):
+            target_part = posixpath.normpath(target.lstrip('/'))
+        else:
+            target_part = posixpath.normpath(posixpath.join(base_dir, target))
+        resolved[rel_id] = (target_part, rel_type)
+    return resolved
+
+
+def _package_part_counts(pptx_path: Path | io.BytesIO) -> dict[str, object]:
     """Count public and structural OOXML parts in a completed PPTX package."""
+    slide_re = re.compile(r'ppt/slides/slide\d+\.xml')
+    dml_tbl_tag = f"{{{NS['a']}}}tbl"
+    expected_chart_spec = {
+        f'{{{ns}}}chart': (rel, f'{{{ns}}}chartSpace', f'{{{ns}}}externalData')
+        for ns, rel in ((CHART_URI, CHART_REL_TYPE), (CHARTEX_URI, CHARTEX_REL_TYPE))
+    }
+    rel_id_attr = f"{{{NS['r']}}}id"
+    table_count = 0
+    chart_count = 0
+    referenced_chart_parts: dict[str, tuple[str, ET.Element]] = {}
+    referenced_workbooks: set[str] = set()
     with zipfile.ZipFile(pptx_path) as archive:
         bad_member = archive.testzip()
         names = archive.namelist()
+        name_set = set(names)
+        if bad_member is None:
+            for name in names:
+                if not slide_re.fullmatch(name):
+                    continue
+                try:
+                    slide_root = _active_ooxml_root(archive.read(name))
+                except (ET.ParseError, KeyError):
+                    continue
+                slide_rels = _resolve_ooxml_rels(archive, name, name_set)
+                for node in slide_root.iter():
+                    if node.tag == dml_tbl_tag:
+                        table_count += 1
+                    elif node.tag in expected_chart_spec:
+                        rel_id = node.get(rel_id_attr)
+                        if not rel_id or rel_id not in slide_rels:
+                            continue
+                        target_part, rel_type = slide_rels[rel_id]
+                        want_rel_type, want_root_tag, ext_data_tag = expected_chart_spec[node.tag]
+                        if rel_type != want_rel_type or target_part not in name_set:
+                            continue
+                        chart_entry = referenced_chart_parts.get(target_part)
+                        if chart_entry is None:
+                            try:
+                                chart_root = _active_ooxml_root(archive.read(target_part))
+                            except (ET.ParseError, KeyError):
+                                continue
+                        else:
+                            _, chart_root = chart_entry
+                        if chart_root.tag != want_root_tag:
+                            continue
+                        referenced_chart_parts[target_part] = (ext_data_tag, chart_root)
+                        chart_count += 1
+            for chart_part, (ext_data_tag, chart_root) in referenced_chart_parts.items():
+                chart_rels = _resolve_ooxml_rels(archive, chart_part, name_set)
+                for ext_node in chart_root.iter(ext_data_tag):
+                    ext_rid = ext_node.get(rel_id_attr)
+                    if not ext_rid or ext_rid not in chart_rels:
+                        continue
+                    target_part, rel_type = chart_rels[ext_rid]
+                    if (
+                        rel_type == PACKAGE_REL_TYPE
+                        and target_part in name_set
+                        and target_part not in referenced_workbooks
+                        and _is_embedded_workbook(archive, target_part)
+                    ):
+                        referenced_workbooks.add(target_part)
 
     def count(pattern: str) -> int:
         matcher = re.compile(pattern)
@@ -1143,6 +1354,9 @@ def _package_part_counts(pptx_path: Path) -> dict[str, object]:
         'notes': count(r'ppt/notesSlides/notesSlide[^/]+\.xml'),
         'masters': count(r'ppt/slideMasters/slideMaster\d+\.xml'),
         'layouts': count(r'ppt/slideLayouts/slideLayout\d+\.xml'),
+        'charts': chart_count,
+        'tables': table_count,
+        'workbooks': len(referenced_workbooks),
     }
 
 
@@ -1394,6 +1608,7 @@ def _write_postflight_report(
     deck_motion: dict[str, object],
     dangerous_nonconforming_export: bool,
     authoring_roundtrip: dict[str, object] | None,
+    native_objects_requested: bool = False,
 ) -> _PostflightReceipt:
     """Write the unified package/resource audit for a successful PPTX."""
     try:
@@ -1411,8 +1626,21 @@ def _write_postflight_report(
             "Published Slide count does not match authored SVG count: "
             f"{package['slides']} != {len(svg_files)}"
         )
+    if (
+        native_objects_requested
+        and authoring_roundtrip is None
+        and int(package['charts']) + int(package['tables']) == 0
+    ):
+        raise PptxPostflightValidationError(
+            "--native-charts-and-tables produced 0 native charts and 0 native "
+            "tables in the exported PPTX"
+        )
     source_audit = _source_resource_audit(svg_files)
-    source_fingerprint = _svg_source_fingerprint(svg_files)
+    source_fingerprint = (
+        roundtrip_source_fingerprint(project_path)
+        if authoring_roundtrip is not None
+        else _svg_source_fingerprint(svg_files)
+    )
     quality = _quality_report_context(project_path, source_fingerprint)
     quality_gate, introduced_warning_count = _quality_gate_status(quality)
     unresolved_tokens = source_audit['unresolved_template_tokens']
@@ -1533,6 +1761,10 @@ def _write_postflight_report(
         quality_gate=quality_gate,
         slide_count=int(package['slides']),
         warnings=warnings,
+        native_charts=int(package['charts']),
+        native_tables=int(package['tables']),
+        native_workbooks=int(package['workbooks']),
+        native_objects_requested=native_objects_requested,
     )
 
 
@@ -1564,9 +1796,14 @@ def _load_deck_motion_handoff(
     if report.get('status') not in {'passed', 'passed-with-warnings'}:
         raise ValueError('deck-motion handoff report is not a successful export')
     source = _as_dict(report.get('source'))
-    if source.get('fingerprint') != _svg_source_fingerprint(svg_files):
+    current_fingerprint = (
+        roundtrip_source_fingerprint(project_path)
+        if source.get('authoring_roundtrip') is not None
+        else _svg_source_fingerprint(svg_files)
+    )
+    if source.get('fingerprint') != current_fingerprint:
         raise ValueError(
-            'deck-motion handoff does not match the current svg_output; '
+            'deck-motion handoff does not match the current source inputs; '
             'run the base export again'
         )
     motion = report.get('deck_motion')
@@ -1597,6 +1834,18 @@ def _print_postflight_receipt(receipt: _PostflightReceipt) -> None:
         f'slides={receipt.slide_count} '
         f'warning_categories={len(receipt.warnings)}'
     )
+    if (
+        receipt.native_objects_requested
+        or receipt.native_charts
+        or receipt.native_tables
+        or receipt.native_workbooks
+    ):
+        print(
+            '  [NATIVE] '
+            f'charts={receipt.native_charts} '
+            f'tables={receipt.native_tables} '
+            f'workbooks={receipt.native_workbooks}'
+        )
     for warning in receipt.warnings:
         print(f'  [POSTFLIGHT][WARNING] {warning}')
     print(f'  [PPTX] {receipt.output_path}')
@@ -1640,19 +1889,20 @@ def _svg_root_language(project_path: Path) -> str | None:
     Quick has no lock; its pages carry the deck language on the root
     ``<svg lang="...">`` instead.
     """
-    pages = sorted((project_path / 'svg_output').glob('*.svg'))
+    pages = discover_slide_svgs(project_path / 'svg_output')
     for page in pages[:1]:
         try:
-            for _event, elem in ET.iterparse(str(page), events=('start',)):
-                value = elem.get('lang') or elem.get(_XML_LANG_ATTR)
-                if isinstance(value, str) and value.strip():
-                    try:
-                        return normalize_language_tag(value)
-                    except LanguageTagError as exc:
-                        raise LanguageTagError(
-                            f'{page.name} root lang is invalid: {exc}'
-                        ) from exc
-                return None
+            with open(str(page), 'rb') as page_file:
+                for _event, elem in ET.iterparse(page_file, events=('start',)):
+                    value = elem.get('lang') or elem.get(_XML_LANG_ATTR)
+                    if isinstance(value, str) and value.strip():
+                        try:
+                            return normalize_language_tag(value)
+                        except LanguageTagError as exc:
+                            raise LanguageTagError(
+                                f'{page.name} root lang is invalid: {exc}'
+                            ) from exc
+                    return None
         except ET.ParseError:
             return None
     return None
@@ -1735,11 +1985,12 @@ def _native_object_fallbacks(svg_files: list[Path]) -> list[tuple[str, str, str]
     return fallbacks
 
 
-def _native_object_projection_findings(
+def _native_object_preflight_findings(
     svg_files: list[Path],
-) -> list[tuple[str, str, str]]:
-    """Return SVG-first Chart/Table details that native metadata would discard."""
-    findings: list[tuple[str, str, str]] = []
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """Separate JSON-first payload failures from SVG-first projection findings."""
+    payload_findings: list[tuple[str, str, str]] = []
+    projection_findings: list[tuple[str, str, str]] = []
     for svg_path in svg_files:
         try:
             root = ET.parse(svg_path).getroot()
@@ -1769,12 +2020,15 @@ def _native_object_projection_findings(
                     document_root=root,
                 )
             except RuntimeError as exc:
+                if native_json_is_authoritative(elem):
+                    payload_findings.append((svg_path.name, marker_id, str(exc)))
+                    continue
                 warnings = [f"projection validation failed: {exc}"]
-            findings.extend(
+            projection_findings.extend(
                 (svg_path.name, marker_id, warning)
                 for warning in warnings
             )
-    return findings
+    return payload_findings, projection_findings
 
 
 def _release_blocked_graphics(
@@ -1821,19 +2075,68 @@ def _reconstruction_only_graphics(
     return diagnostics
 
 
+def _advance_only_config(config: dict) -> dict:
+    """Keep inherited and per-slide dwell times when visual motion is off."""
+    def advance(scope: object) -> dict:
+        transition = _as_dict(_as_dict(scope).get('transition'))
+        if 'auto_advance' in transition:
+            return {'transition': {'auto_advance': transition['auto_advance']}}
+        return {}
+
+    return {
+        'defaults': advance(config.get('defaults')),
+        'slides': {
+            name: timing for name, slide in _as_dict(config.get('slides')).items()
+            if (timing := advance(slide))
+        },
+    }
+
+
 def _recorded_narration_on_click_slides(
     ref_files: list[Path],
     animation_config: dict | None,
     animation: str | None,
     animation_trigger: str,
     animation_cli_overrides: dict[str, bool],
+    *,
+    roundtrip_source: Path | None = None,
+    roundtrip_pages: tuple[RoundtripPage, ...] = (),
+    roundtrip_patches: dict[int, RoundtripSlidePatch] | None = None,
 ) -> list[str]:
     """Return slides whose effective recorded-video animation trigger is on-click."""
     if animation_cli_overrides.get('animation') and animation is None:
         return []
     slides_cfg = _as_dict(_as_dict(animation_config).get('slides'))
+    defaults = _as_dict(_as_dict(_as_dict(animation_config).get('defaults')).get('animation'))
     blocked: list[str] = []
+    preserved: dict[str, tuple[int, tuple[int, ...]]] = {}
+    if roundtrip_source is not None:
+        from pptx_to_svg.ooxml_loader import OoxmlPackage
+
+        with OoxmlPackage(roundtrip_source) as package:
+            for page in roundtrip_pages:
+                slide_patch = (roundtrip_patches or {}).get(page.output_index)
+                if slide_patch is not None and slide_patch.animation_changed:
+                    continue
+                source = package.get_slide(page.source_slide)
+                source_xml = ET.tostring(source.part.xml)
+                dependencies = read_slide_click_dependencies(source_xml, include_after_effects=False)
+                if not dependencies and read_slide_click_dependencies(source_xml):
+                    print(
+                        f"[ROUNDTRIP][WARNING] {page.svg_stem}: preserved next-click "
+                        "after-effects require a click during unattended playback.",
+                        file=sys.stderr,
+                    )
+                preserved[page.svg_stem] = (page.source_slide, dependencies)
     for svg_path in ref_files:
+        if svg_path.stem in preserved:
+            source_index, shape_ids = preserved[svg_path.stem]
+            if shape_ids:
+                blocked.append(
+                    f"{svg_path.stem} (source slide {source_index}; shape id(s): "
+                    + ', '.join(str(shape_id) for shape_id in shape_ids) + ')'
+                )
+            continue
         slide_cfg = _as_dict(slides_cfg.get(svg_path.stem))
         anim_cfg = _as_dict(slide_cfg.get('animation'))
 
@@ -1848,41 +2151,24 @@ def _recorded_narration_on_click_slides(
             slide_trigger = normalize_animation_trigger(anim_cfg.get('trigger'))
 
         groups_cfg = _as_dict(slide_cfg.get('groups'))
-        has_interactive_animation = False
-        for group_id, group_cfg in groups_cfg.items():
-            if not isinstance(group_cfg, dict):
-                continue
-            group_path = (
-                f'slides[{json.dumps(svg_path.stem, ensure_ascii=False)}]'
-                f'.groups[{json.dumps(str(group_id), ensure_ascii=False)}]'
+        after_effect = anim_cfg.get('after_effect', defaults.get('after_effect'))
+        group_ids = list(groups_cfg)
+        if slide_animation is not None and (
+            slide_trigger == 'on-click' or after_effect_requires_click(after_effect)
+        ):
+            targets, _ = scan_svg_targets(svg_path, for_playback=True)
+            # Only conversion knows which root primitives will become builds.
+            # The builder checks those rows after reading back the slide.
+            group_ids.extend(
+                target.group_id for target in targets
+                if not target.chrome and target.group_id not in groups_cfg
             )
-            for _effect_path, effect_cfg in animation_group_effect_entries(
-                group_cfg,
-                path=group_path,
-            ):
-                row_effect = (
-                    normalize_animation_effect(effect_cfg.get('effect'))
-                    if 'effect' in effect_cfg
-                    else slide_animation
-                )
-                if row_effect is None:
-                    continue
-                row_trigger = (
-                    normalize_animation_trigger(effect_cfg.get('trigger'))
-                    if effect_cfg.get('trigger')
-                    else slide_trigger
-                )
-                if effect_cfg.get('trigger_shape') is not None:
-                    has_interactive_animation = True
-                    break
-                if row_trigger == 'on-click':
-                    has_interactive_animation = True
-                    break
-            if has_interactive_animation:
-                break
-
-        if has_interactive_animation or (
-            slide_animation is not None and slide_trigger == 'on-click'
+        rows = ordered_animation_effects(group_ids, svg_path.stem, groups_cfg, slide_animation)
+        if any(
+            row.config.get('trigger_shape') is not None
+            or row.config.get('trigger', slide_trigger) == 'on-click'
+            or after_effect_requires_click(row.config.get('after_effect', after_effect))
+            for row in rows
         ):
             blocked.append(svg_path.stem)
     return blocked
@@ -1916,6 +2202,7 @@ def _resolve_animation_config_source(
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for the SVG to PPTX conversion tool."""
+    roundtrip_summary_line: str | None = None
     transition_choices = [
         'none',
         *NATIVE_TRANSITION_KEYS,
@@ -2181,6 +2468,10 @@ Recorded narration:
                         help='Transition duration in seconds (default: 0.4)')
     parser.add_argument('--auto-advance', type=non_negative_float, default=None,
                         help='Auto-advance interval in seconds (default: manual advance)')
+    parser.add_argument('--kiosk', action='store_true',
+                        help='Export as a looping kiosk show: PowerPoint ignores click and '
+                             'keyboard advance, so only --auto-advance timings and hyperlinks '
+                             'move between slides')
 
     parser.add_argument('-a', '--animation', type=str, choices=animation_choices,
                         default=None,
@@ -2208,7 +2499,7 @@ Recorded narration:
                              '"after-previous" (default, cascade after the previous element).')
     parser.add_argument('--animation-stagger', type=non_negative_float, default=None,
                         help='Delay between elements in --animation-trigger=after-previous '
-                             '(seconds, default 0.5). Ignored in other modes.')
+                             '(seconds, default 0.2). Ignored in other modes.')
     animation_source = parser.add_mutually_exclusive_group()
     animation_source.add_argument(
         '--animation-config',
@@ -2615,6 +2906,36 @@ Recorded narration:
         except Exception:
             project_name = project_path.name
 
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    backup_dir: Path | None = None
+    if args.output:
+        native_path = Path(args.output)
+    else:
+        exports_dir = project_path / "exports"
+        # --native-charts-and-tables yields a materially different file (PowerPoint
+        # Chart/Table objects instead of SVG-derived DrawingML shapes), so mark it
+        # in the default-flow name to distinguish the two editable object models.
+        # Narration flags likewise mark _narrated (audio embedded per slide +
+        # auto-advance timings). Flag-driven (not content-sniffed) so the name
+        # is predictable; an explicit -o keeps the caller's exact name untouched.
+        native_tag = "_native_charts_tables" if args.native_objects else ""
+        narrated_tag = "_narrated" if (args.recorded_narration or args.narration_audio_dir) else ""
+        kiosk_tag = "_kiosk" if args.kiosk else ""
+        native_path = exports_dir / f"{project_name}_{timestamp}{native_tag}{narrated_tag}{kiosk_tag}.pptx"
+        # Preserve svg_output/ only when it is the actual source. A custom -s
+        # directory remains the caller-owned source and is not copied under a
+        # misleading svg_output backup name.
+        if not diagnostic_source:
+            backup_dir = project_path / "backup" / timestamp
+
+    if args.roundtrip:
+        try:
+            validate_roundtrip_output_path(project_path, native_path, roundtrip_manifest)
+        except (OSError, RuntimeError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
     canvas_format = args.format
     expected_viewbox = (
         None
@@ -2839,7 +3160,7 @@ Recorded narration:
                 authoring_report=authoring_roundtrip_report,
                 changed_resource_pages=changed_resource_pages,
             )
-        except RuntimeError as exc:
+        except (RuntimeError, ValueError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
         if roundtrip_passthrough_slides:
@@ -2921,6 +3242,12 @@ Recorded narration:
                 force_transition_replaced=roundtrip_transition_replaced,
                 force_animation_changed=roundtrip_animation_overridden,
                 force_notes_changed=args.no_notes,
+                force_advance_changed=any((
+                    args.auto_advance is not None,
+                    args.recorded_narration is not None,
+                    args.use_narration_timings,
+                    args.inherit_motion_from is not None,
+                )),
             )
         except RuntimeError as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -3029,7 +3356,9 @@ Recorded narration:
                 file=sys.stderr,
             )
             return 1
-        print(
+        # Printed only after the package is written: a failed export must not
+        # leave a receipt that reads like a delivery.
+        roundtrip_summary_line = (
             "  Round-trip export summary: "
             f"output_pages={len(roundtrip_pages)} "
             f"passthrough={direct_passthrough_count} "
@@ -3155,7 +3484,20 @@ Recorded narration:
             )
 
     if args.native_objects:
-        projection_findings = _native_object_projection_findings(native_files)
+        payload_findings, projection_findings = _native_object_preflight_findings(native_files)
+        if payload_findings:
+            print(
+                "Error: --native-charts-and-tables stopped because JSON-first "
+                "native payload validation failed:",
+                file=sys.stderr,
+            )
+            for filename, marker_id, finding in payload_findings:
+                print(f"  {filename}: {marker_id}: {finding}", file=sys.stderr)
+            print(
+                "Correct the reported JSON payload fields in the object's "
+                "metadata and retry the native export.",
+                file=sys.stderr,
+            )
         if projection_findings:
             print(
                 "Error: --native-charts-and-tables stopped because visible "
@@ -3173,7 +3515,45 @@ Recorded narration:
                 "Native-ready=no.",
                 file=sys.stderr,
             )
+        if payload_findings or projection_findings:
             return 1
+        fallbacks = _native_object_fallbacks(native_files)
+        if not args.roundtrip:
+            active_native_count, _active_native_ids = collect_active_native_markers(
+                native_files
+            )
+            spec_path = project_path / 'design_spec.md'
+            if spec_path.is_file():
+                try:
+                    spec_text = spec_path.read_text(encoding='utf-8')
+                except OSError:
+                    spec_text = ''
+                spec_errors = reconcile_design_spec_native_ready(
+                    spec_text,
+                    native_files,
+                    require_declared_slides=True,
+                )
+                if spec_errors:
+                    print(
+                        "Error: --native-charts-and-tables stopped because "
+                        "design_spec.md §IX Native-ready declarations disagree "
+                        "with visible active markers:",
+                        file=sys.stderr,
+                    )
+                    for message in spec_errors:
+                        print(f"  {message}", file=sys.stderr)
+                    return 1
+            if active_native_count == 0:
+                print(
+                    "Error: --native-charts-and-tables found 0 visible active "
+                    'data-pptx-replace-with="chart|table" markers across the '
+                    "selected SVG slides. Add data-pptx-replace-with=\"chart|table\" "
+                    'with a child <metadata type="application/json"> payload to '
+                    "eligible objects, or omit --native-charts-and-tables for "
+                    "shape-based export.",
+                    file=sys.stderr,
+                )
+                return 1
         print(
             "Warning: --native-charts-and-tables replaces shape-based SVG fallbacks "
             "with PowerPoint Chart/Table objects. The native objects may normalize "
@@ -3181,7 +3561,6 @@ Recorded narration:
             "use the default shape-based export when exact fallback artwork is required.",
             file=sys.stderr,
         )
-        fallbacks = _native_object_fallbacks(native_files)
         if fallbacks:
             print(
                 "Warning: --native-charts-and-tables found fallback-only PPTX objects; "
@@ -3193,29 +3572,6 @@ Recorded narration:
                 print(f"  {filename}: {marker_id} ({status})", file=sys.stderr)
             if len(fallbacks) > 20:
                 print(f"  ... and {len(fallbacks) - 20} more", file=sys.stderr)
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-    backup_dir: Path | None = None
-    if args.output:
-        native_path = Path(args.output)
-    else:
-        exports_dir = project_path / "exports"
-        exports_dir.mkdir(parents=True, exist_ok=True)
-        # --native-charts-and-tables yields a materially different file (PowerPoint
-        # Chart/Table objects instead of SVG-derived DrawingML shapes), so mark it
-        # in the default-flow name to distinguish the two editable object models.
-        # Narration flags likewise mark _narrated (audio embedded per slide +
-        # auto-advance timings). Flag-driven (not content-sniffed) so the name
-        # is predictable; an explicit -o keeps the caller's exact name untouched.
-        native_tag = "_native_charts_tables" if args.native_objects else ""
-        narrated_tag = "_narrated" if (args.recorded_narration or args.narration_audio_dir) else ""
-        native_path = exports_dir / f"{project_name}_{timestamp}{native_tag}{narrated_tag}.pptx"
-        # Preserve svg_output/ only when it is the actual source. A custom -s
-        # directory remains the caller-owned source and is not copied under a
-        # misleading svg_output backup name.
-        if not diagnostic_source:
-            backup_dir = project_path / "backup" / timestamp
 
     native_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -3341,13 +3697,11 @@ Recorded narration:
 
     try:
         animation_config = (
-            None
-            if args.no_animations
-            else load_animation_config(
-                project_path,
-                effective_animation_config,
-            )
+            None if args.roundtrip and args.no_animations
+            else load_animation_config(project_path, effective_animation_config)
         )
+        if args.no_animations and animation_config:
+            animation_config = _advance_only_config(animation_config)
     except Exception as exc:
         print(f"Error: Failed to load animation config: {exc}", file=sys.stderr)
         return 1
@@ -3561,7 +3915,7 @@ Recorded narration:
                 else (
                     inherited_animation['stagger']
                     if 'stagger' in inherited_animation
-                    else animation_defaults.get('stagger', 0.5)
+                    else animation_defaults.get('stagger', 0.2)
                 )
             ),
             "animation stagger",
@@ -3618,7 +3972,9 @@ Recorded narration:
         ),
     }
 
+    kiosk = args.kiosk or inherited_motion.get('kiosk') is True
     deck_motion: dict[str, object] = {
+        'kiosk': kiosk,
         'transition': {
             'effect': transition,
             'effect_options': transition_effect_options,
@@ -3644,11 +4000,16 @@ Recorded narration:
             animation,
             animation_trigger,
             animation_cli_overrides,
+            roundtrip_source=source_pptx_path(project_path) if args.roundtrip else None,
+            roundtrip_pages=roundtrip_pages,
+            roundtrip_patches=roundtrip_slide_patches,
         )
         if on_click_slides:
             print(
-                "Error: --recorded-narration cannot be used with on-click object animations. "
-                "Use --animation-trigger after-previous or --animation-trigger with-previous.",
+                "Error: --recorded-narration cannot be used with on-click object animations "
+                "or next-click after-effects (dim, hide-on-next-click). "
+                "Explicitly replace or clear the reported source animations, or use "
+                "after-previous / with-previous for authored animation rows.",
                 file=sys.stderr,
             )
             for slide in on_click_slides[:20]:
@@ -3691,6 +4052,7 @@ Recorded narration:
         transition_sound=transition_sound,
         transition_duration=transition_duration,
         auto_advance=auto_advance,
+        kiosk=kiosk,
         notes=notes,
         enable_notes=enable_notes,
         animation=animation,
@@ -3769,6 +4131,8 @@ Recorded narration:
     except (TemplateStructureError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    if success and roundtrip_summary_line is not None:
+        print(roundtrip_summary_line)
 
     # Archive svg_output/ once per default-flow export. This preserves the
     # authored SVG sources under backup/<ts>/svg_output/ for inspection and
@@ -3817,6 +4181,7 @@ Recorded narration:
                     compatibility_export
                 ),
                 authoring_roundtrip=authoring_roundtrip_report,
+                native_objects_requested=bool(args.native_objects),
             )
         except PptxPostflightValidationError as exc:
             print(

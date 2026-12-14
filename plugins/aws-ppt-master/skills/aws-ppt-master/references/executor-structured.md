@@ -4,7 +4,9 @@
 
 Conditional Executor authority for `template_reuse_scope: mirror|layout` with `pptx_structure.mode: structured`.
 
-**Trigger**: the lock selects structured template reuse.
+**Trigger**: Default `spec_lock.md` selects structured template reuse, or Quick authors structured slides from an installed Layout/Deck owner ([`quick-generate.md`](../workflows/profiles/quick-generate.md) §3).
+
+**Quick exception**: `spec_lock.md` rows (`page_layouts`, `pptx_masters`, `pptx_layouts`, `page_pptx_layouts`), `design_spec.md`, and "return to Strategist" handoffs in this file are Default-only. In Quick, the frozen §2 Template Application context owns each page's installed prototype choice, `mirror` vs `layout` reuse, and Master/Layout key mapping; Quick never creates a lock or returns to Strategist (an unresolved prototype or contract conflict stops in chat per [`apply-template-workspace.md`](../workflows/stages/apply-template-workspace.md) §5, and an explicit visual-only instruction stays `flat` without loading this file).
 
 **Hard rule — package structure, not information structure**: this branch owns reusable Master/Layout atoms, placeholders, slots, and prototype topology; [`executor-structure.md`](./executor-structure.md) independently owns Slide-local qualitative composition, and neither implies the other.
 
@@ -14,13 +16,13 @@ Conditional Executor authority for `template_reuse_scope: mirror|layout` with `p
 
 | Context | Load policy |
 |---|---|
-| `templates/design_spec.md` | Reuse in a valid context; after invalidation read it once with the planning artifacts |
+| Installed `templates/design_spec.<kind>.<id>.md` files | Every installed spec, segments owned per [`apply-template-workspace.md`](../workflows/stages/apply-template-workspace.md) §5; reuse in a valid context and after invalidation read them once with the planning artifacts |
 | Current page mapping | The retained `spec_lock.md page_layouts` row; a page change needs no file load |
-| Selected prototype SVG | Read the complete `templates/<basename>.svg` once per valid context and reuse it until a known change |
+| Selected prototype SVG | Read the complete `<project_path>/templates/<basename>.svg` (the installed project-local copy, never the source workspace) once per valid context and reuse it until a known change |
 
 **Hard rule**: the complete Slide prototype SVG is authoritative and already resolves its Master + Layout; standalone Master/Layout definition SVGs are invalid; never author from a roster, manifest, sidecar, filename, or summary (manifest/text-slot files are tool metadata whose absence neither invalidates a legacy workspace nor permits text-topology changes). Resolve each page's prototype directly from its `page_layouts` row — `mirror` → §1.1 (the workspace must support `replication_mode: mirror`); `layout` → resolve `P<NN>: <basename>`, retain the structure system, apply the re-skin/reflow rules below; a missing row stops (adaptive mode still needs one selected input prototype, and there is no filename/page-type fallback). A mapping change stops and returns to Strategist to update the plan, read back and validate, then load the new prototype.
 
-**Default — re-skin `layout` (may override when the application plan keeps template visuals and the lock reflects them)**: inherit geometry, label/legend placement, and series encoding; repaint gradients, shadows, fills, and strokes from the current style/lock. `mirror` preserves visuals under §1.1.
+**Default — re-skin `layout` (may override when the application plan keeps template visuals and the lock reflects them)**: inherit geometry, label/legend placement, and series encoding; repaint gradients, shadows, fills, and strokes from the current style/lock — Master/Layout atoms included, whose contract is their ids, order, geometry, and `data-pptx-*` metadata, never their paint. `mirror` preserves visuals under §1.1.
 
 **Hard rule — font size is skin, not geometry (non-mirror)**: a template's hardcoded `font-size` values are never inherited. Build a per-page text inventory from §IX and the current notes; map every structural role and reusable slot (`title`, `subtitle` / `lead`, `body`, `annotation`, `footnote` / `page_number`, reusable hero or emphasis slots) to a declared `spec_lock.typography` role — a missing role returns upstream, never a numerically close one; choose the anchor or one value within `±2` px before placing text (only a Slide-local, non-slot Hero/Display element may use `executor-base.md`'s sparse exception; reusable slots never do); lay out from those sizes — line height, wrapped lines, child `y` / `dy`, card padding and height, column gaps, image/chart area — and reflow containers and local geometry with the bounded type rather than starting from a template size. Do not repaginate, split, or drop content; a value still outside the band returns upstream under `executor-base.md` §2.1.
 
@@ -45,7 +47,7 @@ Chart, Table, and qualitative topology inside a mirror SVG are already authored:
 🎯 **Adherence rules / application plan**: [specific description]
 ```
 
-Content pages: the template defines only header/footer and the content area is free. No template is allowed only on free-design or brand-only routes.
+Follow the selected prototype's actual fixed layers and slots (`mirror` stays topology-frozen per §1.1; `layout` frees only Slide-local space outside declared atoms/slots). Free-design, Brand-only, and Style-only routes stay flat without a prototype.
 
 ### 1.2 PowerPoint Master / Layout Mapping
 

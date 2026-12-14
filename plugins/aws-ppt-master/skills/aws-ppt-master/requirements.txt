@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 # PPT Master Dependencies / PPT Master 依赖
 # =============================================
 #
@@ -93,6 +94,16 @@ curl_cffi>=0.7.0
 # ─────────────────────────────────────────────────────────────
 # Amazon Bedrock backend (Stability AI Stable Image). Credentials via the boto3 default chain.
 boto3>=1.34.0
+
+# ─────────────────────────────────────────────────────────────
+# Image OCR / 图片文字识别 (skills/aws-ppt-master/scripts/image_ocr.py) — optional, not installed
+# ─────────────────────────────────────────────────────────────
+# Image to PPTX reads page text and positions with OCR when these are present;
+# about 170 MB with OpenCV, so they stay commented out. Install on demand:
+# Image to PPTX 有 OCR 时用它读取页面文字与位置；连同 OpenCV 约 170 MB，故默认不装。按需安装：
+#   pip install rapidocr onnxruntime
+# rapidocr>=3.0
+# onnxruntime>=1.17
 
 # ─────────────────────────────────────────────────────────────
 # SVG Editor / SVG 编辑器 (skills/aws-ppt-master/scripts/svg_editor/server.py)

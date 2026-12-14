@@ -13,6 +13,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from native_payloads import NativePayloadError, hydrate_native_payload_refs
+from pptx_ooxml.package import PackagePartRegistry
 from hyperlink_contract import (
     SHAPE_HYPERLINK_ATTR,
     project_hyperlink_errors,
@@ -23,7 +24,6 @@ from pptx_shapes import (
     UnknownPresetShapeError,
     has_relationship_attributes,
     resolve_preset_preview_hash,
-    svg_preset_preview_fingerprint,
     svg_text_fingerprint,
     validate_ooxml_xfrm,
 )
@@ -36,6 +36,10 @@ from resource_paths import icon_dir_for_project
 from svg_authoring_view import (
     SEMANTIC_OBJECT_ATTRIBUTE,
     SEMANTIC_SHAPE_KIND,
+    preset_preview_matches_carrier,
+    semantic_geometry_carrier,
+    semantic_shape_foreign_children,
+    semantic_shape_text_component,
 )
 from svg_compatibility import normalize_single_child_group_filters
 
@@ -66,10 +70,12 @@ from .utils import (
     _get_attr,
     _is_unit_axis_reflection,
     _xml_escape,
+    accumulated_transform_matrix,
     is_picture_effect_carrier,
     parse_svg_length,
     parse_transform_operations,
     parse_transform_matrix,
+    rotation_pivot,
     project_definition_errors,
     project_definition_index,
     project_filter_errors,
@@ -104,7 +110,12 @@ from .elements import (
     project_image_errors,
     project_nested_svg_crop_errors,
 )
-from ..animation_config import is_chrome_id, usable_animation_group_id
+from ..animation_config import (
+    anchor_wrapped_group,
+    effective_top_level,
+    is_chrome_id,
+    usable_animation_group_id,
+)
 from ..canvas_contract import (
     CanvasContractError,
     parse_project_svg_root,
@@ -119,8 +130,11 @@ from ..native_objects import (
     native_replacement_kind,
     native_marker_transform,
     require_fresh_native_fallback,
+    reserve_source_chart_parts,
     snapshot_native_fallback_freshness,
 )
+from ..native_objects.formula import formula_fallback_xml
+from ..native_objects.inline_formula import wrap_inline_formula_shape
 from ..native_objects.marker_status import native_marker_status_errors
 from ..semantic_markers import is_static_page_frame
 
@@ -570,10 +584,7 @@ def _extract_rotate_pivot(transform_str: str) -> tuple[float, float] | None:
     operations = parse_transform_operations(transform_str)
     if len(operations) != 1 or operations[0][0] != 'rotate':
         return None
-    args = operations[0][1]
-    cx = args[1] if len(args) == 3 else 0.0
-    cy = args[2] if len(args) == 3 else 0.0
-    return cx, cy
+    return rotation_pivot(operations[0][1])
 
 
 def _txbody_metadata(elem: ET.Element) -> ET.Element | None:
@@ -631,8 +642,8 @@ def _mark_unchanged_preset_previews(root: ET.Element) -> None:
             ) from exc
         if expected is None:
             continue
-        actual = svg_preset_preview_fingerprint(group)
-        group.set(_PREVIEW_UNCHANGED_ATTR, '1' if expected == actual else '0')
+        matches = preset_preview_matches_carrier(group)
+        group.set(_PREVIEW_UNCHANGED_ATTR, '1' if matches else '0')
 
 
 def _require_unchanged_preset_preview(group: ET.Element) -> None:
@@ -647,12 +658,11 @@ def _require_unchanged_preset_preview(group: ET.Element) -> None:
     snapshot = group.get(_PREVIEW_UNCHANGED_ATTR)
     if snapshot == '1':
         return
-    if snapshot is None and svg_preset_preview_fingerprint(group) == expected:
+    if snapshot is None and preset_preview_matches_carrier(group):
         return
     raise SvgNativeConversionError(
-        'Visible preset preview was edited without updating its native '
-        'data-pptx-prst/frame/adjustment carrier; export stopped to avoid '
-        'silently discarding the SVG edit'
+        'Visible preset preview does not match its native geometry carrier. '
+        'Restore the matching preset, frame, adjustments and paint before export.'
     )
 
 
@@ -718,6 +728,60 @@ def _append_shape_text(
     )
 
 
+_A14_NS = 'http://schemas.microsoft.com/office/drawing/2010/main'
+_A14_MATH_TAG = f'{{{_A14_NS}}}m'
+# Generated txBody fragments rely on the slide's prefixes; bind them to parse.
+_TXBODY_PREFIXES = (
+    'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+    f'xmlns:a="{DRAWINGML_NS}" xmlns:a14="{_A14_NS}" '
+    'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
+)
+
+
+def _txbody_has_office_math(txbody_xml: str) -> bool:
+    try:
+        body = re.sub(r'^\s*<\?xml[^>]*\?>', '', txbody_xml)
+        root = ET.fromstring(f'<root {_TXBODY_PREFIXES}>{body}</root>')
+    except ET.ParseError:
+        return False
+    return any(node.tag == _A14_MATH_TAG for node in root.iter())
+
+
+def _with_office_math_fallback(
+    elem: ET.Element,
+    restored: ShapeResult,
+    geometry: ShapeResult,
+    ctx: ConvertContext,
+) -> ShapeResult:
+    """Give a shape's Office Math text its visible SVG text as MCE Fallback."""
+    # The copy is a plain picture of the shape: fresh id, no placeholder role.
+    carrier_xml = re.sub(
+        r'<p:cNvPr id="\d+"',
+        f'<p:cNvPr id="{ctx.next_id()}"',
+        geometry.xml,
+        count=1,
+    )
+    carrier_xml = re.sub(r'<p:ph\b[^>]*/>', '', carrier_xml)
+    results = [ShapeResult(xml=carrier_xml, bounds_emu=geometry.bounds_emu)]
+    for child in elem:
+        if (
+            child.get('data-pptx-part') is None
+            and child.tag.replace(f'{{{SVG_NS}}}', '') in {'text', 'g'}
+        ):
+            result = convert_element(child, ctx)
+            if result:
+                results.append(result)
+    fallback_xml = formula_fallback_xml(
+        results,
+        ctx,
+        _xml_escape(shape_display_name(elem, 'Formula')),
+    )
+    return ShapeResult(
+        xml=wrap_inline_formula_shape(restored.xml, fallback_xml),
+        bounds_emu=restored.bounds_emu,
+    )
+
+
 def _make_semantic_geometry_carrier_visible(element: ET.Element) -> None:
     """Remove authoring-only hiding from a semantic geometry carrier clone."""
     for name in ('visibility', 'display', 'pointer-events'):
@@ -746,33 +810,20 @@ def _semantic_shape_text_body(
     shape: ET.Element,
     ctx: ConvertContext,
 ) -> str | None:
-    texts = [
-        child
-        for child in shape
-        if child.tag.replace(f'{{{SVG_NS}}}', '') == 'text'
-    ]
-    nested_texts = [
-        child
-        for child in shape.iter()
-        if child.tag.replace(f'{{{SVG_NS}}}', '') == 'text'
-    ]
-    if nested_texts != texts:
-        raise SvgNativeConversionError(
-            'Semantic shape text must be one direct SVG text component'
-        )
-    if not texts:
+    metadata = _txbody_metadata(shape)
+    if metadata is not None:
+        preserved = _decode_unchanged_txbody(shape, metadata)
+        if preserved is not None:
+            return preserved[0]
+    try:
+        component = semantic_shape_text_component(shape)
+    except ValueError as exc:
+        raise SvgNativeConversionError(str(exc)) from exc
+    if component is None:
         return None
-    if len(texts) != 1:
-        raise SvgNativeConversionError(
-            'Semantic shape requires at most one paragraph-based text component'
-        )
     frame = shape.get('data-pptx-frame')
-    if frame is None:
-        raise SvgNativeConversionError(
-            'Semantic shape text requires data-pptx-frame on its owner'
-        )
 
-    text = copy.deepcopy(texts[0])
+    text = copy.deepcopy(component)
     text.set('data-pptx-frame', frame)
     for name in (
         'data-pptx-shape-id',
@@ -811,24 +862,17 @@ def _convert_semantic_shape(
         raise SvgNativeConversionError(
             'Semantic shape requires exactly one direct geometry carrier'
         )
-    carrier = copy.deepcopy(carriers[0])
+    carrier = semantic_geometry_carrier(shape, carriers[0])
     _make_semantic_geometry_carrier_visible(carrier)
-    for name, value in shape.attrib.items():
-        if (
-            name in {
-                'data-pptx-frame',
-                'data-pptx-geometry-kind',
-                'data-pptx-object',
-                'data-pptx-prst',
-            }
-            or name.startswith('data-pptx-av-')
-        ) and carrier.get(name) is None:
-            carrier.set(name, value)
     for name in (
         'data-pptx-shape-id',
         'data-pptx-shape-name',
         'data-pptx-shape-scope',
         'data-name',
+        'data-ph-type',
+        'data-pptx-placeholder-index',
+        'data-pptx-placeholder-size',
+        'data-pptx-placeholder-orientation',
     ):
         if carrier.get(name) is None and shape.get(name) is not None:
             carrier.set(name, str(shape.get(name)))
@@ -836,7 +880,12 @@ def _convert_semantic_shape(
         # The carrier path becomes the native object; keep the group's name.
         carrier.set('data-name', str(shape.get('id')))
 
-    if shape.get('data-pptx-geometry-kind') == 'custom':
+    # Imported carriers retain their hash-guarded source geometry. Only a
+    # semantic custom shape without a source payload compiles from SVG alone.
+    if (
+        shape.get('data-pptx-geometry-kind') == 'custom'
+        and carrier.get('data-pptx-custgeom') is None
+    ):
         for name in (
             'data-pptx-custgeom',
             'data-pptx-geometry-kind',
@@ -850,7 +899,25 @@ def _convert_semantic_shape(
             'Semantic shape geometry carrier produced no native shape'
         )
     text_body = _semantic_shape_text_body(shape, ctx)
-    return _append_shape_text(geometry, text_body) if text_body else geometry
+    foreign_children = semantic_shape_foreign_children(shape)
+    if foreign_children:
+        tags = ', '.join(
+            sorted({
+                child.tag.replace(f'{{{SVG_NS}}}', '')
+                for child in foreign_children
+            })
+        )
+        raise SvgNativeConversionError(
+            'Semantic shape contains extra child element(s) that single-shape '
+            f'export would drop ({tags}); move extra shapes outside the '
+            'semantic shape group or remove data-pptx-semantic-object="shape"'
+        )
+    if not text_body:
+        return geometry
+    restored = _append_shape_text(geometry, text_body)
+    if _txbody_has_office_math(text_body):
+        return _with_office_math_fallback(shape, restored, geometry, ctx)
+    return restored
 
 
 def _restore_placeholder_sp_pr(
@@ -1201,8 +1268,17 @@ def convert_g(elem: ET.Element, ctx: ConvertContext) -> ShapeResult | None:
         bool(transform)
         and _is_unit_axis_reflection(parse_transform_operations(transform))
     )
+    # A restored native sibling replaces its temporary geometry after conversion.
+    # Preserve pure group rotation on the container, where restoration cannot
+    # discard it. Other affine groups keep their existing matrix conversion.
+    restore_group_rotation = (
+        _extract_rotate_pivot(transform) is not None
+        and any(child.get('data-pptx-roundtrip-object') == 'native-restore-placeholder'
+                for child in elem.iter())
+    )
     matrix_supported = (
         not native_subtree_active
+        and not restore_group_rotation
         and bool(transform)
         and visual_children
         and (
@@ -1238,8 +1314,8 @@ def convert_g(elem: ET.Element, ctx: ConvertContext) -> ShapeResult | None:
         )
     else:
         child_ctx = ctx.child(
-            ctx.scale_x * dx if native_subtree_active else dx,
-            ctx.scale_y * dy if native_subtree_active else dy,
+            ctx.scale_x * dx,
+            ctx.scale_y * dy,
             sx,
             sy,
             filter_id=filter_id,
@@ -1316,6 +1392,11 @@ def convert_g(elem: ET.Element, ctx: ConvertContext) -> ShapeResult | None:
             native_text,
         )
         restored = _restore_placeholder_sp_pr(restored, elem)
+        if _txbody_has_office_math(native_text):
+            restored = _with_office_math_fallback(
+                elem, restored, geometry_result, geometry_ctx,
+            )
+            ctx.sync_from_child(geometry_ctx)
         if should_animate_group and elem_id:
             shape_match = re.search(r'<p:cNvPr id="(\d+)"', restored.xml)
             if shape_match:
@@ -1439,6 +1520,7 @@ def convert_g(elem: ET.Element, ctx: ConvertContext) -> ShapeResult | None:
         group_effect = build_effect_xml(
             ctx.defs[filter_id],
             child_ctx.opacity_multiplier,
+            matrix=accumulated_transform_matrix(elem, ctx.parent_by_id),
         )
 
     rot_emu = 0 if matrix_supported else int(angle_deg * 60000)
@@ -1467,7 +1549,11 @@ def convert_g(elem: ET.Element, ctx: ConvertContext) -> ShapeResult | None:
 
 def convert_a(elem: ET.Element, ctx: ConvertContext) -> ShapeResult | None:
     """Convert one standard SVG anchor into a clickable DrawingML object."""
-    result = convert_g(elem, ctx)
+    # A bare anchor around one <g> is transparent: the group converts at the
+    # anchor's own depth, so a top-level <a href><g id> stays an animation
+    # anchor, and the click lands on its leaves.
+    wrapped = anchor_wrapped_group(elem)
+    result = convert_g(wrapped if wrapped is not None else elem, ctx)
     if result is None:
         return None
     return apply_shape_hyperlink(result, ctx, svg_hyperlink_href(elem))
@@ -1564,6 +1650,7 @@ def _background_xml_from_rect(
         ctx,
         get_fill_opacity(elem, ctx),
         usage="background",
+        gradient_size=(ctx.viewport_width, ctx.viewport_height),
     )
     if not fill_xml or '<a:noFill' in fill_xml:
         return ''
@@ -1600,6 +1687,11 @@ def _extract_background_candidate(
         if tag != 'g':
             return '', None
         if child.get('transform') or child.get('filter') or child.get('clip-path'):
+            return '', None
+        if child.get('data-pptx-shape-id') is not None:
+            # A source-identified object (including the round-trip
+            # native-restore placeholder for an unchanged full-canvas picture)
+            # must stay a shape so its native original can take its place.
             return '', None
         style_overrides = _extract_inheritable_styles(child)
         local_opacity = get_element_opacity(child)
@@ -1963,6 +2055,7 @@ def convert_svg_to_slide_shapes(
     promote_background: bool = True,
     text_flow: str | None = None,
     dangerous_nonconforming_export: bool = False,
+    package_parts: PackagePartRegistry | None = None,
 ) -> tuple[
     str,
     dict[str, bytes],
@@ -2011,6 +2104,8 @@ def convert_svg_to_slide_shapes(
             Parsing, resource, conversion, and package failures remain blocking.
         resource_root: Explicit project boundary for local images and icons.
             Omit only for direct library calls that require legacy inference.
+        package_parts: Shared native-part registry for the complete export,
+            including the template/source package and previously rebuilt slides.
 
     Returns:
         (slide_xml, media_files, rel_entries, anim_targets,
@@ -2369,18 +2464,20 @@ def convert_svg_to_slide_shapes(
         theme_font_spec=theme_font_spec,
         theme_color_spec=theme_color_spec,
         primary_language=primary_language,
+        package_parts=package_parts if package_parts is not None else PackagePartRegistry(),
         inherited_styles=_extract_inheritable_styles(root),
         opacity_multiplier=1.0 if root_opacity is None else root_opacity,
         parent_by_id={id(child): parent for parent in root.iter() for child in parent},
         text_font_sizes=text_font_sizes,
         text_letter_spacings=text_letter_spacings,
     )
-
+    if native_objects:
+        reserve_source_chart_parts(root, ctx)
     shapes: list[str] = []
     converted = 0
     skipped = 0
     has_top_level_group = any(
-        child.tag.replace(f'{{{SVG_NS}}}', '') == 'g'
+        effective_top_level(child).tag.replace(f'{{{SVG_NS}}}', '') == 'g'
         for child in root
     )
     background_xml, background_skip_id = (
@@ -2413,11 +2510,12 @@ def convert_svg_to_slide_shapes(
             shapes.append(result.xml)
             converted += 1
             m = re.search(r'<p:cNvPr id="(\d+)"', result.xml)
-            elem_id = child.get('id')
-            role = child.get('data-pptx-role')
-            placeholder = child.get('data-pptx-placeholder')
+            unit = effective_top_level(child)
+            elem_id = unit.get('id')
+            role = unit.get('data-pptx-role')
+            placeholder = unit.get('data-pptx-placeholder')
             has_explicit_semantics = role is not None or placeholder is not None
-            structurally_static = child.get('data-pptx-layer') is not None
+            structurally_static = unit.get('data-pptx-layer') is not None
             legacy_chrome = (
                 is_static_page_frame(role, placeholder)
                 if has_explicit_semantics

@@ -46,6 +46,12 @@ Checks:
                     "Why this matters", "Key takeaway").
 
                 WARNING, advisory:
+                  * a title written as a full sentence (Rule 1b): a display-
+                    size line (24 pt and up) ends in a verb ending. A title
+                    ends in a noun or a number and still carries the
+                    conclusion.
+                  * a figure re-expressed as an approximation (Rule 4e):
+                    "약 40%", "40여 개", "절반 가까이".
                   * the contrastive reflex ("단순히 A가 아니라 B",
                     "not just X but Y") and meta narration
                     ("이는 ~을 의미합니다"), which need human judgment
@@ -787,12 +793,97 @@ _TRANSLATED = [
      "'이는/이것은' sentence subject (This ...); repeat the noun"),
 ]
 
+# Rule 4e. A source figure re-expressed as an approximation ("38%" written as
+# "약 40%", "40여 개", "절반 가까이"). The source may itself be approximate, so
+# this is a warning: keep the wording only when the source says it that way.
+_APPROXIMATION = re.compile(
+    r"(?:약|대략|거의)\s*\d"
+    r"|\d[\d,.]*\s*[가-힣%A-Za-z]{0,4}\s*(?:가량|안팎|남짓|내외|정도)(?![가-힣])"
+    r"|\d[\d,.]*\s*여\s?(?:개|명|건|곳|대|종|가지|년|일|시간)"
+    r"|(?:절반|두 배|세 배)\s*(?:가까이|가량|정도|남짓)"
+)
+
 # Rule 6. Four or more prose lines on one slide that all end in ~니다 read
 # as a column of identical endings. Lines without a Hangul verb ending (numbers,
 # noun phrases, labels) count toward the total, so a slide mixing them passes.
 _NIDA_ENDING = re.compile(r"니다[.!]?\s*$")
 _MONOTONE_MIN_LINES = 4
 _MONOTONE_RATIO = 0.8
+
+
+# Rule 1b. A title is a noun phrase that carries the conclusion, not a full
+# sentence. The title is found by size: the paragraphs set in the slide's
+# largest font, when that font is at least _TITLE_MIN_SZ and some other text on
+# the slide is smaller (a lone line of text has no title to speak of).
+# Noun endings that look like verb endings are excluded by listing the verb
+# endings explicitly: 필요 / 개요 / 수요 end in 요 and are nouns.
+_TITLE_MIN_SZ = 2400
+_TITLE_MAX_PARAS = 3
+_TITLE_SENTENCE_KO = re.compile(
+    r"(?:니다|[았었였했됐]다|[한된는인]다|있다|없다|이다"
+    r"|세요|어요|아요|해요|에요|예요|까요|나요|네요|군요|[가-힣]죠)[.!?]?\s*$"
+)
+_TITLE_SENTENCE_EN = re.compile(r"^(?:\S+\s+){3,}\S+[.!]\s*$")
+
+
+def _text_shapes(shapes):
+    """Every shape with a text frame, including those nested in groups.
+
+    svg_to_pptx exports each SVG <g> as a group shape, so on a real deck
+    almost all slide text sits one or more groups deep. Reading only the
+    top-level shapes skips it.
+    """
+    for shape in shapes:
+        nested = getattr(shape, "shapes", None)
+        if nested is not None:
+            yield from _text_shapes(nested)
+        elif getattr(shape, "has_text_frame", False):
+            yield shape
+
+
+def _title_lines(slide):
+    """Display-size paragraphs (24 pt and up): the title, by appearance.
+
+    A slide's largest text is often a KPI figure, not its title, so every
+    display-size paragraph is a candidate and the ending decides. A slide
+    set entirely in display type, or with many display lines, has no title
+    in this sense.
+    """
+    sized = []
+    for shape in _text_shapes(slide.shapes):
+        for para in shape.text_frame.paragraphs:
+            runs = [r for r in para.runs if r.text.strip() and not _is_mono_run(r)]
+            # Public attribute only: the copy check also runs on stand-in
+            # objects that carry text and font name but no XML element.
+            sizes = [sz.pt * 100 for sz in
+                     (getattr(r.font, "size", None) for r in runs) if sz is not None]
+            text = "".join(r.text for r in runs).strip()
+            if text and sizes:
+                sized.append((max(sizes), text))
+    if not sized:
+        return []
+    titles = [text for sz, text in sized if sz >= _TITLE_MIN_SZ]
+    if len(titles) == len(sized) or len(titles) > _TITLE_MAX_PARAS:
+        return []
+    return titles
+
+
+def _ends_in_past_tense(text):
+    """True for '...췄다', '...렸다': any syllable with final ㅆ, then 다.
+
+    Contracted past forms (낮췄다, 바꿨다, 줄였다) are too many to list, and
+    the final consonant is arithmetic on the code point.
+    """
+    t = text.rstrip().rstrip(".!?").rstrip()
+    if len(t) < 2 or t[-1] != "다" or not "가" <= t[-2] <= "힣":
+        return False
+    return (ord(t[-2]) - 0xAC00) % 28 == 20
+
+
+def _is_sentence_title(text):
+    if re.search(r"[가-힣]", text):
+        return bool(_TITLE_SENTENCE_KO.search(text)) or _ends_in_past_tense(text)
+    return bool(_TITLE_SENTENCE_EN.match(text))
 
 
 def _prose_findings(idx, lines, where):
@@ -837,6 +928,12 @@ def _prose_findings(idx, lines, where):
     if ev:
         add("evaluation word", ev,
             "State the fact or the number; drop the rating")
+
+    ap = [ln for ln in lines if _APPROXIMATION.search(ln)]
+    if ap:
+        add("approximated figure", ap,
+            "Write the figure as the source states it; keep '약' only when "
+            "the source is itself approximate")
 
     tr = []
     for ln in lines:
@@ -921,9 +1018,7 @@ def _slide_lines(slide):
     monospace paragraph still yields nothing and is skipped.
     """
     lines = []
-    for shape in slide.shapes:
-        if not shape.has_text_frame:
-            continue
+    for shape in _text_shapes(slide.shapes):
         for para in shape.text_frame.paragraphs:
             line = "".join(r.text for r in para.runs
                            if not _is_mono_run(r)).strip()
@@ -987,6 +1082,22 @@ def check_ai_copy(prs):
                     f"tell. Offending line(s): "
                     + " | ".join(h[:70] for h in mhits[:3]),
                     count=n,
+                )
+            )
+
+        # ── warning: sentence-form title (Rule 1b) ──
+        sentence_titles = [t for t in _title_lines(slide) if _is_sentence_title(t)]
+        if sentence_titles:
+            issues.append(
+                Issue(
+                    "warning",
+                    idx,
+                    "ai_copy",
+                    f"Slide {idx}: title written as a full sentence. End a "
+                    f"title in a noun or a number and keep the conclusion in "
+                    f"it (references/copy-voice.md Rule 1b): "
+                    + " | ".join(t[:70] for t in sentence_titles[:2]),
+                    count=len(sentence_titles),
                 )
             )
 

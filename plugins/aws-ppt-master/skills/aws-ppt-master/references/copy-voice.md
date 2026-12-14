@@ -91,16 +91,16 @@ specifically enough to write it, the block should not exist.
 | Meta label (do not use) | Write instead |
 |---|---|
 | `왜 중요한가`, `왜 중요할까요` | The answer, with its number: `월 인프라 비용 22% 감소` |
-| `핵심 시사점`, `시사점` | The implication itself: `내년 예산은 이 기준으로 다시 잡아야 합니다` |
-| `더 큰 그림`, `한 걸음 물러나 보면` | What that bigger picture actually is: `검색이 제품의 일부가 됐습니다` |
-| `이것이 의미하는 것`, `무엇을 의미하나`, `무엇을 뜻하는가` | The meaning: `온프레미스 재계약을 미룰 수 있습니다` |
+| `핵심 시사점`, `시사점` | The implication itself: `내년 예산을 이 기준으로 재편성` |
+| `더 큰 그림`, `한 걸음 물러나 보면` | What that bigger picture actually is: `검색을 제품 기능으로 편입` |
+| `이것이 의미하는 것`, `무엇을 의미하나`, `무엇을 뜻하는가` | The meaning: `온프레미스 재계약 연기 가능` |
 | `주목할 점`, `핵심 포인트` | The point itself |
 | `Why this matters`, `Why it matters` | The takeaway plus the figure: `Idle GPU time fell from 18% to 7%` |
 | `Key takeaway`, `The bigger picture`, `What this means` | The takeaway itself |
 
 The function is legitimate; the label is not. A slide whose job is "so what for
 you" is a good slide. It just needs a title that states the conclusion
-("유휴 GPU를 줄여 월 2,200만원이 남습니다") rather than announcing that a
+("유휴 GPU 감축으로 월 2,200만원 절감") rather than announcing that a
 conclusion is coming.
 
 **How the checker grades these.** All of the above are wrong in a label slot, but
@@ -129,7 +129,7 @@ to write; the regex only enforces the floor.
 
 **Where this rule stops.** A question-form label is fine when it is
 *navigational* and the answer sits next to it. In a report deck, an eyebrow
-reading `무엇을 했는가` above a title reading `네 가지 축으로 비용을 낮췄습니다`
+reading `무엇을 했는가` above a title reading `네 가지 방법으로 비용 22% 절감`
 is doing honest work: it marks the section, and the answer is right there. The
 same goes for `지금의 문제`, `해결 방식`, `다음 단계`, and an agenda's own
 section names.
@@ -138,12 +138,55 @@ What separates the two cases is whether the answer is present:
 
 | | Label | Adjacent content | Verdict |
 |---|---|---|---|
-| Navigational | `무엇을 했는가` | `네 가지 축으로 비용을 낮췄습니다` | Fine. Section marker, answer supplied. |
+| Navigational | `무엇을 했는가` | `네 가지 방법으로 비용 22% 절감` | Fine. Section marker, answer supplied. |
 | Meta filler | `왜 중요한가` | `비용을 절감할 수 있습니다` | Rewrite. The slot that should hold the answer holds the category, and the body only restates it abstractly. |
 
 So the test is not "is it a question" but: **does anything on this slide answer
 it with a specific?** If nothing does, the label is covering for missing
 content, and the fix is the number, not a better label.
+
+## Rule 1b: a title is a noun phrase that still states the conclusion
+
+A title, sub-title, section label, or card label ends in a noun or a number,
+not in a verb ending. A reader takes in a title in one glance, and a full
+sentence in that slot reads as body text set large. Body lines, captions, and
+speaker notes stay sentences; this rule is about label slots only.
+
+Ending in a noun does not mean dropping the claim. `비용 현황` is a topic, and
+Rule 1 already rejects it. The title keeps the conclusion and its figure and
+changes only its ending:
+
+| Sentence title (do not use) | Topic title (also wrong) | Write |
+|---|---|---|
+| `유휴 GPU를 줄여 월 2,200만원이 남습니다` | `GPU 비용 현황` | `유휴 GPU 감축으로 월 2,200만원 절감` |
+| `배치 실패가 월 2회에서 0회로 줄었습니다` | `배치 안정성` | `배치 실패 월 2회에서 0회로 감소` |
+| `Step Functions가 단계 순서를 관리합니다` | `오케스트레이션` | `단계 순서 관리는 Step Functions 담당` |
+| `작은 서비스부터 옮겨 보세요` | `전환 전략` | `첫 전환 대상: 알림 서비스` |
+| `We cut idle GPU time from 18% to 7%.` | `GPU utilization` | `Idle GPU time down from 18% to 7%` |
+
+How to convert a sentence:
+
+- Turn the final verb into its noun: `줄였습니다` to `감축`, `낮췄습니다` to
+  `절감`, `옮겼습니다` to `이전`. When no natural noun exists, end on the
+  number: `수동 재실행 0회`.
+- Keep the particles (`으로`, `에서`, `는`). `유휴 GPU 감축 월 2,200만원 절감`
+  with every particle removed is a noun pile, which Rule 4 rejects.
+- Keep the actor when the title is about who does something:
+  `인증은 Amazon Cognito 담당`.
+- Do not use the nominal ending `~함`, `~됨`, `~임` (`비용을 절감함`). It reads
+  as a memo, not a title.
+- English titles take headline form: no terminal period, no `We ...` subject.
+
+**Where this rule stops.** A quotation keeps its own wording
+(`"장애 알림을 새벽에 받지 않습니다"` as a customer quote). A cover or closing
+line the user wrote themselves is theirs. A question title is covered by
+Rule 1, not here.
+
+**How the checker grades this.** It treats the text in a slide's largest font
+(24 pt or larger, with smaller text also on the slide) as the title and
+**warns** when that text ends in a verb ending (`~니다`, `~다`, `~요`, `~죠`)
+or, in English, is four or more words closed by a period. It matches endings
+only, so a noun title that states no conclusion passes; that part is yours.
 
 ## Rule 2: no meta narration inside sentences
 
@@ -341,6 +384,53 @@ Fixed technical terms that happen to be metaphors in origin (`파이프라인`, 
 `스트림`, `큐`, `브리지` in a product name) are vocabulary, not figures of speech,
 and are never flagged.
 
+## Rule 4e: the source's words and figures, not a paraphrase
+
+When the source says something specific, the slide says the same thing in the
+same terms. A paraphrase that sounds smoother usually changes the claim: it
+widens the scope, rounds the figure, or swaps a named thing for a description
+of it.
+
+| Source says | Paraphrase (do not use) | Write |
+|---|---|---|
+| p95 응답 시간 420ms에서 180ms | `응답 속도가 2배 이상 빨라졌습니다` | `p95 응답 시간 420ms에서 180ms` |
+| 비용 38% 감소 | `비용을 약 40% 줄였습니다`, `비용을 절반 가까이 줄였습니다` | `비용 38% 감소` |
+| Amazon Bedrock AgentCore Runtime | `에이전트 실행 환경`, `에이전트 런타임 서비스` | `Amazon Bedrock AgentCore Runtime` |
+| 3개 팀에서 파일럿 운영 | `전사에 도입했습니다` | `3개 팀에서 파일럿 운영` |
+| 장애 시 5분 안에 복구하도록 설계 | `장애가 나도 서비스가 멈추지 않습니다` | `장애 시 5분 안에 복구하도록 설계` |
+| may reduce cost | `비용을 줄입니다` | `비용을 줄일 수 있습니다` |
+
+The rules:
+
+- **Figures as written.** Same number, same unit, same baseline and period. No
+  rounding, no converting `38%` into `3분의 1 이상`, no `약` or `~여` unless
+  the source is itself approximate.
+- **Names as written.** A product, feature, API, metric, or team keeps its
+  official name. The first mention of an AWS service uses the full name
+  (`Amazon Simple Storage Service (Amazon S3)` or `Amazon S3`), not a
+  description of what it does.
+- **One term per concept.** If the source calls it `세션`, the deck does not
+  alternate `세션`, `대화`, `연결`. A reader takes a new word for a new thing.
+- **Same strength.** Planned stays planned, piloted stays piloted, `may` stays
+  `수 있습니다`. Do not turn a condition or a design goal into a result.
+- **Same scope.** Do not generalise one case to all (`한 배치 작업` to
+  `배치 전반`), and do not drop the condition the source attached
+  (`us-east-1 기준`, `온디맨드 요금 기준`).
+- **Translate the meaning once, plainly.** For an English source, write the
+  natural Korean sentence for what it says (Rule 4), and add nothing that is
+  not there. Free rewording to sound better is the paraphrase this rule
+  forbids; word-for-word calque is the 번역투 Rule 4 forbids. The target is
+  between them: every fact identical, the sentence Korean.
+
+Shortening is allowed and expected: a slide line drops words, never facts.
+If a line cannot be shortened without changing a figure, name, strength, or
+scope, keep the longer line or move the detail to the notes.
+
+**What the checker does with this.** It **warns** on approximated figures
+(`약 40%`, `40여 개`, `3주 정도`, `절반 가까이`). It cannot see the source, so
+it cannot confirm a figure or a name; comparing each claim against the source
+is part of the copy pass.
+
 ## Rule 4d: state, do not rate
 
 The line says what happened, what is true, or what follows. It does not say
@@ -457,35 +547,44 @@ Fix, in priority order:
    "Key takeaway". Replace with the answer itself, carrying its number. If the
    surrounding content does not contain the answer, write
    [확인 필요: <what is missing>] rather than inventing one.
-2. Meta narration in sentences: "이는 ~을 의미합니다", "단순히 A가 아니라 B",
+2. Title form: a title, subtitle, section label, or card label ends in a noun
+   or a number and still states the conclusion with its figure ("유휴 GPU
+   감축으로 월 2,200만원 절감"). Rewrite sentence titles ("~습니다", "~했다",
+   "~하세요") and bare topic titles ("비용 현황"). Keep particles; no "~함".
+   Body lines stay sentences.
+3. Meta narration in sentences: "이는 ~을 의미합니다", "단순히 A가 아니라 B",
    "not just X but Y". Delete A, state B.
-3. Em dash and en dash: banned outright in slide copy. Use a period, colon,
+4. Em dash and en dash: banned outright in slide copy. Use a period, colon,
    line break, or ~ for ranges. Keep hyphenated compounds (cloud-native).
    Also banned: a middot (·) or bullet (•) used as a separator between phrases
    ("자동화 · 관측 · 회수"). Use a real list item, a comma, or a period. A
    leading list bullet is fine.
-4. Korean 번역투: 여정 / 오버헤드 / 내재화 / 노브 / 상주, Latin-script product
+5. Korean 번역투: 여정 / 오버헤드 / 내재화 / 노브 / 상주, Latin-script product
    and pricing terms on a Korean slide (Pay-per-use, TCO), noun piles and
    stacked ~에 대한 / ~를 통해 where a verb is natural, ~에 있어, ~를 가능하게
    합니다, ~라고 볼 수 있습니다, ~에 관한 것입니다, sentences opening with
    이는/이것은. Default 존댓말. One rendering per concept deck wide.
-5. Subject and voice (Korean): the subject is a team, a person, or a service
+6. Subject and voice (Korean): the subject is a team, a person, or a service
    and the verb is active. Rewrite abstract nouns that act ("이 숫자들이
    기준선이 됩니다", "핵심은 ~에 있습니다") and actor-less passives ("~됩니다",
    "~확인된 것은", "~할 수 있게 됐습니다") so the actor is named. Never "~에 의해".
-6. Figurative language (Korean): replace every metaphor with the literal noun
+7. Figurative language (Korean): replace every metaphor with the literal noun
    or verb. 여정, 축, 뼈대, 큰 그림, 열쇠, 발판, 출발점, 이정표, 지렛대, and
    systems or numbers that 쥐다 / 번지다 / 묶이다 / 이끌다 / 답하다.
-7. Evaluation words (Korean): 핵심, 중요한, 혁신적, 강력한, 원활한, 최적의,
+8. Evaluation words (Korean): 핵심, 중요한, 혁신적, 강력한, 원활한, 최적의,
    성공적으로, 필수적, 인사이트, 다양한, 이를 통해. State the fact; drop the
    rating.
-8. English AI tone: "X, not Y" reflexes, reflexive tricolons,
+9. Paraphrase: where a string restates the source, use the source's own
+   figure, unit, product name, and term. No rounding ("38%" to "약 40%"), no
+   description in place of a name, no stronger claim than the source (planned
+   is not done, one case is not all), one term per concept deck wide.
+10. English AI tone: "X, not Y" reflexes, reflexive tricolons,
    journey/unlock/empower/leverage/seamless/robust, unsupported hedges.
-9. Monotone rhythm: on any slide with four or more lines, at least two lines
+11. Monotone rhythm: on any slide with four or more lines, at least two lines
    end in a noun or a number (`수동 재실행 0회`, `실행 상태: DynamoDB`), and no
    two consecutive bullets share an ending.
 
-Speaker notes are prose and follow rules 4 to 9 like any other string; include
+Speaker notes are prose and follow rules 3 to 11 like any other string; include
 them in the table with slot "notes".
 
 Never invent a number, name, date, or outcome. Write

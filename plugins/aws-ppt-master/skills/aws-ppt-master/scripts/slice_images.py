@@ -56,12 +56,24 @@ from PIL import (
     ImageOps,
 )
 
+from image_normalization import normalize_grayscale_depth
+
 _GRID_RE = re.compile(r"^\s*(\d+)\s*[xX×]\s*(\d+)\s*$")
 _BG_BUCKET_SIZE = 16
 _BG_SAMPLE_BORDER = 2
 _BG_SAMPLE_MAX_SIDE = 256
 _DEFAULT_FEATHER = 4
 _BOUNDARY_OPAQUE_ALPHA = 32
+# Same rule as image_layers.layer_alpha: any pixel this transparent means the
+# image already carries real alpha, so its ground is not a key colour.
+_NATIVE_ALPHA_FLOOR = 20
+# Faint 3x3-supported glow/shadow threshold unioned into the --trim crop box on
+# natively transparent sheets after a zero-padded 3x3 opening.
+_NATIVE_ALPHA_SOFT_FLOOR = 6
+_NATIVE_ALPHA_SOFT_OPEN_SIZE = 3
+# Maximum shift (as a fraction of one nominal cell span) when snapping an
+# interior divider of a natively transparent sheet into a zero-alpha gutter.
+_NATIVE_ALPHA_GUTTER_SEARCH_FRACTION = 0.25
 _SHEET_DIAGNOSTIC_BORDER_RATIO = 0.01
 _SHEET_DIAGNOSTIC_BUCKET_SIZE = 4
 # Isolated pixels this close to the key are compression or ringing artifacts a
@@ -73,6 +85,13 @@ _KEY_DRIFT_MARGIN = 4
 # green key), not a semi-transparent blend with the key; color-to-alpha recovery
 # and despill skip it so the element keeps its own color.
 _KEY_PURITY_OPAQUE_RATIO = 0.6
+# An element edge blended with the key can keep enough non-key channel to pass
+# as opaque (a cream or teal edge over green). Within this radius of recovered
+# ground, a pixel whose key dominance rises this far above the lowest in its
+# neighbourhood is recovered as a blend; a hard edge of a key-hued colour has
+# no such rise and stays opaque.
+_KEY_EDGE_RADIUS = 2
+_KEY_EDGE_MIN_RISE = 16
 # At most this many trim pixels on a touched edge count as isolated drift.
 _EDGE_DRIFT_MAX_PIXELS = 8
 # Semi-transparent coverage nominates a haze candidate; only a failed key-only
@@ -80,6 +99,15 @@ _EDGE_DRIFT_MAX_PIXELS = 8
 _HAZE_ALPHA_LOW = 20
 _HAZE_ALPHA_HIGH = 150
 _HAZE_MAX_SHARE = 0.15
+# An uneven key ground (gradient, lighting, texture) is keyed by key-channel
+# dominance against a local ground estimate instead of distance to one colour.
+_UNEVEN_RING_RATIO = 0.01
+_UNEVEN_MIN_DOMINANCE = 48
+_UNEVEN_RING_KEY_SHARE = 0.98
+_UNEVEN_RING_DOMINANCE_RANGE = 32
+_UNEVEN_TRIM_ALPHA = 8
+_UNEVEN_ESTIMATE_SIDE = 96
+_UNEVEN_ESTIMATE_WINDOW = 15
 # Corner sample inset (px) and minimum cell fill for the backing-panel notice.
 _PANEL_CORNER_INSET = 2
 _PANEL_MIN_FILL = 0.75
@@ -299,55 +327,38 @@ def _nearest_pure_key(
     return best
 
 
-def _channel_alpha(channel: Image.Image, bg_value: int) -> Image.Image:
-    """Return the minimum alpha that can explain one channel over a key."""
-    lut = []
-    for value in range(256):
-        if value > bg_value:
-            denominator = 255 - bg_value
-            alpha = 255 if denominator == 0 else round(
-                (value - bg_value) * 255 / denominator
-            )
-        elif value < bg_value:
-            alpha = 255 if bg_value == 0 else round(
-                (bg_value - value) * 255 / bg_value
-            )
-        else:
-            alpha = 0
-        lut.append(alpha)
-    return channel.point(lut)
+def _key_edge_band(dominance: Image.Image, ground: Image.Image) -> Image.Image:
+    """Mask element edge pixels blended with the key that the purity ratio keeps opaque."""
+    size = 2 * _KEY_EDGE_RADIUS + 1
+    rise = ImageChops.subtract(dominance, dominance.filter(ImageFilter.MinFilter(size)))
+    rising = rise.point(lambda value: 255 if value >= _KEY_EDGE_MIN_RISE else 0)
+    return ImageChops.multiply(rising, ground.filter(ImageFilter.MaxFilter(size)))
 
 
-def _chroma_alpha(rgb: Image.Image, bg: tuple[int, int, int]) -> Image.Image:
-    """Recover foreground opacity for a pure single-channel chroma key.
+def _pure_key_recovery(rgb: Image.Image, key_index: int) -> tuple[Image.Image, Image.Image]:
+    """Recover opacity and colour over a pure single-channel chroma key.
 
-    A non-key-dominant pixel is treated as opaque foreground. A key-dominant
-    pixel uses color-to-alpha recovery, which preserves soft shadows, glows,
-    and antialiased edges without making an ordinary solid foreground color
-    unnecessarily translucent.
+    A key blend takes the minimum opacity that explains every channel, which
+    preserves soft shadows, glows, and antialiased edges without making a solid
+    foreground translucent. Un-premultiplying cannot recover the key channel,
+    so the foreground's key channel is taken as its strongest non-key channel:
+    spill leaves the edge, and a soft shadow comes back grey instead of tinted
+    with the key's complement. A non-key-dominant pixel, or an opaque colour
+    that merely shares the key's hue, keeps full opacity and its own colour.
     """
     channels = rgb.split()
-    channel_alphas = [
-        _channel_alpha(channel, bg_value)
-        for channel, bg_value in zip(channels, bg)
-    ]
-    raw_alpha = ImageChops.lighter(
-        ImageChops.lighter(channel_alphas[0], channel_alphas[1]),
-        channel_alphas[2],
-    )
-    key_index = _pure_chroma_channel(bg)
-    if key_index is None:
-        return raw_alpha
-
-    other_channels = [
-        channel for index, channel in enumerate(channels) if index != key_index
-    ]
-    key_blend = _key_blend_mask(
-        channels[key_index],
-        ImageChops.lighter(other_channels[0], other_channels[1]),
-    )
-    opaque = Image.new("L", rgb.size, 255)
-    return Image.composite(raw_alpha, opaque, key_blend)
+    key = channels[key_index]
+    others = [channel for index, channel in enumerate(channels) if index != key_index]
+    other = ImageChops.lighter(others[0], others[1])
+    blend = _key_blend_mask(key, other)
+    raw_alpha = ImageChops.lighter(other, ImageChops.invert(key))
+    ground = ImageChops.multiply(blend, raw_alpha.point(lambda value: 255 if value < 128 else 0))
+    recover = ImageChops.lighter(blend, _key_edge_band(ImageChops.subtract(key, other), ground))
+    alpha = Image.composite(raw_alpha, Image.new("L", rgb.size, 255), recover)
+    unmixed = [_decontaminate_channel(channel, alpha, 0) for channel in others]
+    key_out = Image.composite(ImageChops.lighter(unmixed[0], unmixed[1]), key, recover)
+    out = [key_out if index == key_index else unmixed.pop(0) for index in range(3)]
+    return alpha, Image.merge("RGB", out)
 
 
 def _key_blend_mask(key_channel: Image.Image, other_max: Image.Image) -> Image.Image:
@@ -407,19 +418,167 @@ def _decontaminate_channel(
     )
 
 
-def _decontaminate_rgb(
-    rgb: Image.Image,
-    alpha: Image.Image,
-    bg: tuple[int, int, int],
-) -> Image.Image:
-    """Recover foreground RGB values from a composited pure chroma key."""
-    return Image.merge(
-        "RGB",
-        tuple(
-            _decontaminate_channel(channel, alpha, bg_value)
-            for channel, bg_value in zip(rgb.split(), bg)
-        ),
+def _key_hue_channel(bg: tuple[int, int, int]) -> Optional[int]:
+    """Return the channel a key-hued ground is dominated by, if any."""
+    index = max(range(3), key=lambda channel: bg[channel])
+    others = max(bg[channel] for channel in range(3) if channel != index)
+    if bg[index] - others < _UNEVEN_MIN_DOMINANCE:
+        return None
+    if others >= bg[index] * _KEY_PURITY_OPAQUE_RATIO:
+        return None
+    return index
+
+
+def _sheet_keys_by_dominance(sheet: Image.Image, bg: Optional[tuple[int, int, int]]) -> bool:
+    """Tell whether the sheet's key-hued ground needs dominance keying.
+
+    It does when the outer gutter is not flat, or when the ground sits farther
+    from every pure key than drift explains: such a ground gets no pure-key
+    recovery, and one-colour distance leaves shadows cast on it as opaque
+    key-tinted blotches.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return False
+    pixels = np.asarray(sheet.convert("RGB"), dtype=np.int16)
+    height, width = pixels.shape[:2]
+    ring_y = max(_BG_SAMPLE_BORDER, round(height * _UNEVEN_RING_RATIO))
+    ring_x = max(_BG_SAMPLE_BORDER, round(width * _UNEVEN_RING_RATIO))
+    if ring_y * 2 >= height or ring_x * 2 >= width:
+        return False
+    ring = np.ones((height, width), dtype=bool)
+    ring[ring_y:height - ring_y, ring_x:width - ring_x] = False
+    ring_pixels = pixels[ring]
+    ground = bg if bg is not None else tuple(int(v) for v in np.median(ring_pixels, axis=0))
+    key_index = _key_hue_channel(ground)  # type: ignore[arg-type]
+    if key_index is None:
+        return False
+    other = np.delete(ring_pixels, key_index, axis=1).max(axis=1)
+    dominance = np.clip(ring_pixels[:, key_index] - other, 0, 255)
+    keyed = (dominance >= _UNEVEN_MIN_DOMINANCE) & (
+        other < ring_pixels[:, key_index] * _KEY_PURITY_OPAQUE_RATIO
     )
+    if keyed.mean() < _UNEVEN_RING_KEY_SHARE:
+        return False
+    if _nearest_pure_key(ground) is None:  # type: ignore[arg-type]
+        return True
+    low, high = np.percentile(dominance[keyed], (1, 99))
+    return bool(high - low > _UNEVEN_RING_DOMINANCE_RANGE)
+
+
+def _dominance_masks(
+    rgb: Image.Image,
+    bg: tuple[int, int, int],
+    tolerance: int,
+    uneven_sheet: bool = False,
+) -> Optional[tuple[Image.Image, Image.Image, Image.Image, Image.Image]]:
+    """Key an uneven key-hued ground by key-channel dominance, or return None.
+
+    A generated sheet often paints its key as a gradient or textured field, so
+    no single colour with any tolerance separates it: a tolerance wide enough
+    to clear the dark end also eats thin strokes and leaves their edges
+    key-tinted. The ground's invariant is that the key channel dominates the
+    other two, whatever its brightness. Each pixel's dominance is compared with
+    a local estimate of the ground's dominance; the shortfall is its opacity,
+    and colour is un-premultiplied against the same local ground.
+
+    Applies only when the cell's outer ring is a clean key-hued gutter and the
+    ground is not flat in this cell, or when ``uneven_sheet`` says the sheet
+    needs it (``_sheet_keys_by_dominance``), so every cell of one sheet is keyed
+    the same way.
+    """
+    key_index = _key_hue_channel(bg)
+    if key_index is None:
+        return None
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+
+    pixels = np.asarray(rgb, dtype=np.int16)
+    height, width = pixels.shape[:2]
+    other_indexes = [channel for channel in range(3) if channel != key_index]
+    key = pixels[..., key_index]
+    other = pixels[..., other_indexes].max(axis=2)
+    dominance = np.clip(key - other, 0, 255)
+
+    ring_y = max(_BG_SAMPLE_BORDER, round(height * _UNEVEN_RING_RATIO))
+    ring_x = max(_BG_SAMPLE_BORDER, round(width * _UNEVEN_RING_RATIO))
+    if ring_y * 2 >= height or ring_x * 2 >= width:
+        return None
+    ring = np.ones((height, width), dtype=bool)
+    ring[ring_y:height - ring_y, ring_x:width - ring_x] = False
+    ring_pixels = pixels[ring]
+    ring_dominance = dominance[ring]
+    ring_other = other[ring]
+    keyed = (ring_dominance >= _UNEVEN_MIN_DOMINANCE) & (
+        ring_other < ring_pixels[:, key_index] * _KEY_PURITY_OPAQUE_RATIO
+    )
+    if keyed.mean() < _UNEVEN_RING_KEY_SHARE:
+        return None
+    # Uneven means the gutter spans a dominance range no flat field with
+    # compression noise produces. A flat ground that merely differs from the
+    # stated key is not this case: it keeps the single-colour path, which
+    # rejects it and names the measured colour to rerun with.
+    low, high = np.percentile(ring_dominance[keyed], (1, 99))
+    if not uneven_sheet and high - low <= _UNEVEN_RING_DOMINANCE_RANGE:
+        return None
+
+    # Local ground dominance: the brightest dominance in each neighbourhood is
+    # ground wherever the neighbourhood holds any; a floor covers the interior
+    # of a large element, where the estimate does not change the result.
+    scale = max(1, max(width, height) // _UNEVEN_ESTIMATE_SIDE)
+    small_size = (max(1, width // scale), max(1, height // scale))
+    dominance_image = Image.fromarray(dominance.astype(np.uint8), "L")
+    estimate = (
+        dominance_image.resize(small_size, Image.BOX)
+        .filter(ImageFilter.MaxFilter(_UNEVEN_ESTIMATE_WINDOW))
+        .filter(ImageFilter.GaussianBlur(_UNEVEN_ESTIMATE_WINDOW // 4))
+        .resize((width, height), Image.BILINEAR)
+    )
+    floor = max(_UNEVEN_MIN_DOMINANCE, int(np.median(ring_dominance[keyed])) // 2)
+    ground = np.maximum(np.asarray(estimate, dtype=np.float32), floor)
+
+    shortfall = np.clip(ground - dominance, 0, None)
+    # The gutter holds ground only, so its own shortfall is the field's grain:
+    # the gate clears that grain even when it exceeds the stated tolerance.
+    gate = max(float(tolerance), float(np.percentile(shortfall[ring][keyed], 99.5)) + 2.0)
+    span = np.maximum(ground - gate, 1.0)
+    opacity = np.clip((shortfall - gate) / span, 0.0, 1.0)
+    # A colour that merely shares the key's hue keeps a substantial non-key
+    # channel and stays opaque, as in the pure-key path.
+    blend = (key > other) & (other < key * _KEY_PURITY_OPAQUE_RATIO)
+    ground_like = Image.fromarray(np.where(blend & (opacity < 0.5), 255, 0).astype(np.uint8), "L")
+    band = _key_edge_band(Image.fromarray(dominance.astype(np.uint8), "L"), ground_like)
+    blend |= np.asarray(band) > 0
+    opacity = np.where(blend, opacity, 1.0)
+
+    ground_colour = np.median(ring_pixels[keyed], axis=0).astype(np.float32)
+    ground_other = float(max(ground_colour[channel] for channel in other_indexes))
+    backdrop = np.empty(pixels.shape, dtype=np.float32)
+    for channel in range(3):
+        backdrop[..., channel] = (
+            ground + ground_other if channel == key_index else ground_colour[channel]
+        )
+    safe = np.maximum(opacity, 1 / 255)[..., None]
+    colour = (pixels - (1.0 - opacity[..., None]) * backdrop) / safe
+    colour = np.clip(colour, 0, 255)
+    # Un-premultiplying cannot recover the key channel of a blended pixel, so
+    # it takes the strongest non-key channel, as in the pure-key path: spill
+    # leaves the edge and a shadow stays grey instead of the key's complement.
+    edge = blend & (opacity < 1.0)
+    limit = colour[..., other_indexes].max(axis=2)
+    colour[..., key_index] = np.where(edge, limit, colour[..., key_index])
+
+    alpha_mask = Image.fromarray(np.rint(opacity * 255).astype(np.uint8), "L")
+    # The gate is a percentile of the gutter's grain, so a few ground pixels sit
+    # just above it; they are not content and must not reach the trim box.
+    trim_mask = alpha_mask.point(lambda value: 255 if value > _UNEVEN_TRIM_ALPHA else 0)
+    distance = np.where(blend, np.clip(shortfall, 0, 255), 255)
+    diff = Image.fromarray(distance.astype(np.uint8), "L")
+    keyed_rgb = Image.fromarray(np.rint(colour).astype(np.uint8), "RGB")
+    return trim_mask, alpha_mask, keyed_rgb, diff
 
 
 def _soft_mask_from_diff(diff: Image.Image, tolerance: int) -> Image.Image:
@@ -445,20 +604,54 @@ def _content_masks(
     cell: Image.Image,
     bg: tuple[int, int, int],
     tolerance: int,
+    notices: Optional[list[str]] = None,
+    uneven_sheet: bool = False,
 ) -> tuple[Image.Image, Image.Image, Optional[Image.Image], Image.Image]:
     """Build trim/alpha masks, optional chroma-decontaminated RGB, and the key diff."""
     rgb = cell.convert("RGB")
+    uneven = _dominance_masks(rgb, bg, tolerance, uneven_sheet)
+    if uneven is not None:
+        if notices is not None:
+            notices.append(
+                "the key ground is uneven (gradient, lighting, or texture) or off every "
+                "pure key; keyed by key-channel dominance against the local ground "
+                "instead of one colour — "
+                "inspect the cut elements"
+            )
+        return uneven
     diff = _max_channel_difference(rgb, bg)
     trim_mask = diff.point(lambda p: 255 if p > tolerance else 0)
     tolerance_gate = _soft_mask_from_diff(diff, tolerance)
-    if _pure_chroma_channel(bg) is not None:
-        chroma_alpha = _chroma_alpha(rgb, bg)
+    key_index = _pure_chroma_channel(bg)
+    if key_index is None:
+        # A measured ground within drift of a pure key is that key drifted;
+        # it keeps pure-key recovery, gated by distance to the measured ground.
+        drifted = _nearest_pure_key(bg)
+        if drifted is not None:
+            key_index = _pure_chroma_channel(drifted[0])
+    if key_index is not None:
+        chroma_alpha, keyed_rgb = _pure_key_recovery(rgb, key_index)
         alpha_mask = ImageChops.multiply(chroma_alpha, tolerance_gate)
-        keyed_rgb = _decontaminate_rgb(rgb, chroma_alpha, bg)
         return trim_mask, alpha_mask, keyed_rgb, diff
 
     alpha_mask = tolerance_gate.filter(ImageFilter.MinFilter(3))
     return trim_mask, alpha_mask, None, diff
+
+
+def _touched_edges(
+    bbox: tuple[int, int, int, int], cell_size: tuple[int, int]
+) -> list[str]:
+    cell_width, cell_height = cell_size
+    edges = []
+    if bbox[0] <= 0:
+        edges.append("left")
+    if bbox[1] <= 0:
+        edges.append("top")
+    if bbox[2] >= cell_width:
+        edges.append("right")
+    if bbox[3] >= cell_height:
+        edges.append("bottom")
+    return edges
 
 
 def _keying_findings(
@@ -514,16 +707,7 @@ def _keying_findings(
             )
 
     if trim:
-        cell_width, cell_height = cell_size
-        touched_edges = []
-        if bbox[0] <= 0:
-            touched_edges.append("left")
-        if bbox[1] <= 0:
-            touched_edges.append("top")
-        if bbox[2] >= cell_width:
-            touched_edges.append("right")
-        if bbox[3] >= cell_height:
-            touched_edges.append("bottom")
+        touched_edges = _touched_edges(bbox, cell_size)
         if touched_edges:
             drift = _edge_drift(trim_mask, diff, touched_edges)
             if drift is not None:
@@ -562,6 +746,7 @@ def _haze_finding(
     *,
     cell: Image.Image,
     tolerance: int,
+    uneven: bool = False,
 ) -> Optional[str]:
     """Report semi-transparent haze only when the key-only margins are off-key.
 
@@ -580,11 +765,33 @@ def _haze_finding(
     share = hazy / total
     if share <= _HAZE_MAX_SHARE:
         return None
+    if uneven:
+        # Dominance keying has no single stated colour to compare with: the
+        # four key-only margins must simply have come back transparent.
+        width, height = alpha_mask.size
+        margin_x, margin_y = max(1, round(width * 0.10)), max(1, round(height * 0.10))
+        margins = [
+            alpha_mask.crop((0, 0, width, margin_y)),
+            alpha_mask.crop((0, height - margin_y, width, height)),
+            alpha_mask.crop((0, 0, margin_x, height)),
+            alpha_mask.crop((width - margin_x, 0, width, height)),
+        ]
+        total_margin = sum(part.width * part.height for part in margins)
+        residue = sum(sum(part.histogram()[_HAZE_ALPHA_LOW:]) for part in margins)
+        if residue / total_margin <= _HAZE_MAX_SHARE:
+            return None
+        return (
+            f"{label}: {residue / total_margin:.0%} of the four 10% key-only margins "
+            "stayed visible after dominance keying of an uneven ground: an effect or "
+            "the ground's lighting occupies the margin; regenerate with clear margins"
+        )
     dominant, spread, distance = _sample_sheet_border(
         cell, border_ratio=0.10, key=bg,
     )
     dominant_distance = max(abs(dominant[index] - bg[index]) for index in range(3))
-    if max(dominant_distance, spread, distance) <= tolerance:
+    # Haze comes from the field itself; a glow or shadow tail entering the
+    # margin over an on-key field recovers as soft alpha and is not haze.
+    if max(dominant_distance, spread) <= tolerance:
         return None
     hex_bg = "#{:02X}{:02X}{:02X}".format(*bg)
     measured_bg = "#{:02X}{:02X}{:02X}".format(*dominant)
@@ -669,14 +876,185 @@ def _edge_drift(
     return len(hits), distance, len(hits) <= _EDGE_DRIFT_MAX_PIXELS
 
 
+def _empty_alpha_lines(mask: Image.Image, axis: str) -> list[bool]:
+    """Return True for each row ('y') or column ('x') with no content pixels."""
+    scan = mask.transpose(Image.Transpose.TRANSPOSE) if axis == "x" else mask
+    width, height = scan.size
+    raw = scan.tobytes()
+    return [b"\xff" not in raw[y * width : (y + 1) * width] for y in range(height)]
+
+
+def _snap_dividers_1d(empty: list[bool], count: int) -> tuple[list[int], int, int]:
+    """Snap interior grid dividers into nearby >=2 px zero-alpha valleys.
+
+    Returns ``(splits, unsnapped_count, snapped_count)``. Dividers that already
+    sit in a zero-alpha gutter (both adjacent lines empty) stay untouched.
+    """
+    span = len(empty)
+    splits = [round(i * span / count) for i in range(count + 1)]
+    if count <= 1 or span < 2:
+        return splits, 0, 0
+
+    max_shift = max(1, round((span / count) * _NATIVE_ALPHA_GUTTER_SEARCH_FRACTION))
+    valleys: list[tuple[int, int]] = []
+    idx = 0
+    while idx < span:
+        if not empty[idx]:
+            idx += 1
+            continue
+        start = idx
+        while idx < span and empty[idx]:
+            idx += 1
+        if idx - start >= 2:
+            valleys.append((start, idx - 1))
+
+    content_prefix = [0] * (span + 1)
+    running = 0
+    for pos, is_empty in enumerate(empty):
+        if not is_empty:
+            running += 1
+        content_prefix[pos + 1] = running
+
+    snapped = 0
+    unsnapped = 0
+    for i in range(1, count):
+        nom = splits[i]
+        if 1 <= nom < span and empty[nom - 1] and empty[nom]:
+            continue
+        best: Optional[tuple[int, int, int, int]] = None
+        lo_bound = splits[i - 1] + 1
+        hi_bound = splits[i + 1] - 1
+        for v_start, v_end in valleys:
+            # Valid cut positions inside [v_start, v_end] with both cut-1 and
+            # cut empty are [v_start + 1, v_end].
+            if v_end < nom:
+                dist = nom - v_end
+            elif nom < v_start + 1:
+                dist = (v_start + 1) - nom
+            else:
+                dist = 0
+            if dist > max_shift:
+                continue
+            mid = (v_start + v_end + 1) // 2
+            if not (lo_bound <= mid <= hi_bound):
+                continue
+            # Never snap in a way that leaves either neighbouring cell empty.
+            if content_prefix[mid] - content_prefix[splits[i - 1]] == 0:
+                continue
+            if content_prefix[splits[i + 1]] - content_prefix[mid] == 0:
+                continue
+            candidate = (dist, -(v_end - v_start + 1), abs(mid - nom), mid)
+            if best is None or candidate < best:
+                best = candidate
+        if best is not None:
+            splits[i] = best[3]
+            snapped += 1
+        else:
+            unsnapped += 1
+    return splits, unsnapped, snapped
+
+
+def _native_alpha_cell_boxes(
+    sheet: Image.Image, rows: int, cols: int
+) -> tuple[list[list[tuple[int, int, int, int]]], int]:
+    """Compute cell boxes for a natively transparent sheet, snapping interior
+    dividers that cross content into nearby empty-alpha gutters.
+
+    Tries row-first splitting first, and falls back to column-first splitting
+    only if column-first resolves strictly more interior crossings.
+    """
+    sw, sh = sheet.size
+    mask = sheet.getchannel("A").point(
+        lambda value: 255 if value >= _NATIVE_ALPHA_FLOOR else 0
+    )
+
+    def _row_first() -> tuple[list[list[tuple[int, int, int, int]]], int, int]:
+        y_splits, y_un, y_snap = _snap_dividers_1d(_empty_alpha_lines(mask, "y"), rows)
+        boxes: list[list[tuple[int, int, int, int]]] = []
+        total_un = y_un
+        total_snap = y_snap
+        for r in range(rows):
+            y0, y1 = y_splits[r], y_splits[r + 1]
+            strip = mask.crop((0, y0, sw, y1))
+            x_splits, x_un, x_snap = _snap_dividers_1d(_empty_alpha_lines(strip, "x"), cols)
+            total_un += x_un
+            total_snap += x_snap
+            boxes.append([(x_splits[c], y0, x_splits[c + 1], y1) for c in range(cols)])
+        return boxes, total_un, total_snap
+
+    boxes, unsnapped, snapped = _row_first()
+    if rows > 1 and cols > 1 and unsnapped > 0:
+        x_splits, x_un, x_snap = _snap_dividers_1d(_empty_alpha_lines(mask, "x"), cols)
+        col_boxes: list[list[tuple[int, int, int, int]]] = [
+            [(0, 0, 0, 0)] * cols for _ in range(rows)
+        ]
+        col_un = x_un
+        col_snap = x_snap
+        for c in range(cols):
+            x0, x1 = x_splits[c], x_splits[c + 1]
+            strip = mask.crop((x0, 0, x1, sh))
+            y_splits, y_un, y_snap = _snap_dividers_1d(_empty_alpha_lines(strip, "y"), rows)
+            col_un += y_un
+            col_snap += y_snap
+            for r in range(rows):
+                col_boxes[r][c] = (x0, y_splits[r], x1, y_splits[r + 1])
+        if col_un < unsnapped:
+            return col_boxes, col_snap
+    return boxes, snapped
+
+
+def _native_alpha_trim_bbox(
+    alpha_mask: Image.Image, strong_bbox: tuple[int, int, int, int]
+) -> tuple[int, int, int, int]:
+    """Expand a native-alpha trim box with 3x3-supported faint alpha regions.
+
+    Unions ``strong_bbox`` (``alpha >= _NATIVE_ALPHA_FLOOR``) with the bounding
+    box of ``alpha >= _NATIVE_ALPHA_SOFT_FLOOR`` after a zero-padded 3x3
+    morphological opening, keeping 3x3-supported faint halos or shadows while
+    discarding smaller specks; the crop retains the original RGBA pixels and
+    thin strong strokes remain protected by ``strong_bbox``.
+    """
+    w, h = alpha_mask.size
+    pad = _NATIVE_ALPHA_SOFT_OPEN_SIZE // 2
+    soft_mask = alpha_mask.point(
+        lambda value: 255 if value >= _NATIVE_ALPHA_SOFT_FLOOR else 0
+    )
+    opened = (
+        ImageOps.expand(soft_mask, border=pad, fill=0)
+        .filter(ImageFilter.MinFilter(_NATIVE_ALPHA_SOFT_OPEN_SIZE))
+        .filter(ImageFilter.MaxFilter(_NATIVE_ALPHA_SOFT_OPEN_SIZE))
+        .crop((pad, pad, w + pad, h + pad))
+    )
+    soft_bbox = opened.getbbox()
+    if soft_bbox is None:
+        return strong_bbox
+    return (
+        min(strong_bbox[0], soft_bbox[0]),
+        min(strong_bbox[1], soft_bbox[1]),
+        max(strong_bbox[2], soft_bbox[2]),
+        max(strong_bbox[3], soft_bbox[3]),
+    )
+
+
 def _log_keying_findings(
     findings: list[str],
     *,
     sheet_border: tuple[tuple[int, int, int], int, int] | None = None,
     tolerance: int,
     notices: list[str] | None = None,
+    native_alpha: bool = False,
 ) -> None:
-    """Report incomplete flat-background keying."""
+    """Report incomplete flat-background keying or native-alpha cell collisions."""
+    if native_alpha:
+        _log("\n[WARN] Native-alpha cell isolation failed — content reaches a")
+        _log("       cell edge:")
+        for finding in findings:
+            _log(f"       - {finding}")
+        _log("       Fix: regenerate with every element fully inside its own cell "
+             "and away from the outer image edges (leaving a clear transparent "
+             "gutter between cells). Chroma-key options (--bg / --tolerance) "
+             "are ignored on natively transparent sheets.")
+        return
     _log("\n[WARN] Alpha extraction is incomplete — the key field or cell")
     _log("       isolation failed:")
     for finding in findings:
@@ -760,6 +1138,7 @@ def slice_sheet(
     strict_alpha: bool = False,
     bg: Optional[tuple[int, int, int]] = None,
     tolerance: int = 18,
+    _auto_retry: bool = True,
 ) -> list[Path]:
     """Slice `sheet_path` into rows*cols element PNGs under `output_dir`.
 
@@ -795,8 +1174,21 @@ def slice_sheet(
                 raise ValueError(f"--alpha requires .png output names, got {name!r}")
 
     with Image.open(sheet_path) as source:
-        sheet = ImageOps.exif_transpose(source).convert("RGBA")
+        with ImageOps.exif_transpose(source) as oriented:
+            normalized = normalize_grayscale_depth(oriented, source_format=source.format)
+            try:
+                sheet = normalized.convert("RGBA")
+            finally:
+                if normalized is not oriented:
+                    normalized.close()
     sw, sh = sheet.size
+    native_alpha = (trim or alpha) and (
+        sheet.getchannel("A").getextrema()[0] < _NATIVE_ALPHA_FLOOR
+    )
+    uneven_sheet = (
+        (trim or alpha) and not native_alpha
+        and _sheet_keys_by_dominance(sheet, bg)
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
 
     stem = sheet_path.stem
@@ -805,13 +1197,28 @@ def slice_sheet(
     written: list[Path] = []
     findings: list[str] = []
     notices: list[str] = []
+    native_boxes: Optional[list[list[tuple[int, int, int, int]]]] = None
+    if native_alpha:
+        notices.append(
+            "the sheet carries its own transparency; --trim/--alpha use it"
+            + (" and ignore --bg" if bg is not None else "")
+        )
+        native_boxes, snapped_dividers = _native_alpha_cell_boxes(sheet, rows, cols)
+        if snapped_dividers:
+            notices.append(
+                f"snapped {snapped_dividers} interior grid divider(s) to "
+                "transparent gutter(s)"
+            )
 
     idx = 0
     for r in range(rows):
         for c in range(cols):
-            # Integer cell box via per-index rounding to avoid drift.
-            x0, x1 = round(c * sw / cols), round((c + 1) * sw / cols)
-            y0, y1 = round(r * sh / rows), round((r + 1) * sh / rows)
+            if native_boxes is not None:
+                x0, y0, x1, y1 = native_boxes[r][c]
+            else:
+                # Integer cell box via per-index rounding to avoid drift.
+                x0, x1 = round(c * sw / cols), round((c + 1) * sw / cols)
+                y0, y1 = round(r * sh / rows), round((r + 1) * sh / rows)
             if inset_x > 0 or inset_y > 0:
                 dx = round((x1 - x0) * inset_x)
                 dy = round((y1 - y0) * inset_y)
@@ -822,10 +1229,30 @@ def slice_sheet(
             alpha_mask: Optional[Image.Image] = None
             keyed_rgb: Optional[Image.Image] = None
             bbox = None
-            if trim or alpha:
+            if native_alpha:
+                alpha_mask = cell.getchannel("A")
+                trim_mask = alpha_mask.point(
+                    lambda value: 255 if value >= _NATIVE_ALPHA_FLOOR else 0
+                )
+                bbox = trim_mask.getbbox()
+                if bbox is None:
+                    raise ValueError(f"cell ({r},{c}) is fully transparent; no element was sliced")
+                touched_edges = _touched_edges(bbox, cell.size) if trim else []
+                if touched_edges:
+                    findings.append(
+                        f"cell ({r},{c}): content reaches the "
+                        f"{'/'.join(touched_edges)} cell edge(s) (native transparency)"
+                    )
+                if trim:
+                    bbox = _native_alpha_trim_bbox(alpha_mask, bbox)
+            elif trim or alpha:
                 cell_bg = bg if bg is not None else _sample_bg(cell, tolerance)
+                cell_notices: list[str] = []
                 trim_mask, alpha_mask, keyed_rgb, diff = _content_masks(
-                    cell, cell_bg, tolerance
+                    cell, cell_bg, tolerance, cell_notices, uneven_sheet
+                )
+                notices.extend(
+                    f"cell ({r},{c}): {notice}" for notice in cell_notices
                 )
                 bbox = trim_mask.getbbox()
                 if bbox is None:
@@ -838,7 +1265,7 @@ def slice_sheet(
                 if strict_alpha:
                     haze = _haze_finding(
                         f"cell ({r},{c})", alpha_mask, bbox, cell_bg,
-                        cell=cell, tolerance=tolerance,
+                        cell=cell, tolerance=tolerance, uneven=bool(cell_notices),
                     )
                     if haze:
                         findings.append(haze)
@@ -865,14 +1292,49 @@ def slice_sheet(
             idx += 1
 
     if findings:
-        sheet_border = _sample_sheet_border(sheet) if strict_alpha else None
+        # When every finding is measured key noise or drift (never content on
+        # an edge), the tool already knows the tolerance that clears it: apply
+        # it once instead of asking for the same command again.
+        suggested = [
+            int(match.group(1))
+            for finding in findings
+            for match in [re.search(r"rerun with --tolerance (\d+)", finding)]
+            if match is not None
+        ]
+        if (
+            strict_alpha
+            and _auto_retry
+            and len(suggested) == len(findings)
+        ):
+            retry_tolerance = max(suggested)
+            _log(
+                f"[WARN] strict alpha: all {len(findings)} finding(s) are key noise; "
+                f"auto-retrying once with --tolerance {retry_tolerance} (measured)"
+            )
+            return slice_sheet(
+                sheet_path, rows, cols, output_dir,
+                names=names, prefix=prefix, inset=inset, trim=trim, alpha=alpha,
+                strict_alpha=strict_alpha, bg=bg, tolerance=retry_tolerance,
+                _auto_retry=False,
+            )
+        sheet_border = (
+            _sample_sheet_border(sheet)
+            if (strict_alpha and not native_alpha)
+            else None
+        )
         _log_keying_findings(
             findings,
             sheet_border=sheet_border,
             tolerance=tolerance,
             notices=notices,
+            native_alpha=native_alpha,
         )
         if strict_alpha:
+            if native_alpha:
+                raise ValueError(
+                    "strict alpha validation found content reaching a cell edge "
+                    "on a natively transparent sheet; no output files were written"
+                )
             raise ValueError(
                 "strict alpha validation found incomplete background keying; "
                 "no output files were written"
@@ -880,6 +1342,23 @@ def slice_sheet(
 
     for notice in notices:
         _log(f"[WARN] {notice}")
+
+    source_path = sheet_path.resolve()
+    for _, _, _, out_path in prepared:
+        if out_path.is_symlink():
+            raise ValueError(
+                f"output is a symlink: {out_path}; "
+                "remove the output symlink or choose unused --names before rerunning; "
+                "no output files were written"
+            )
+        if out_path.resolve() == source_path or (
+            out_path.exists() and out_path.samefile(sheet_path)
+        ):
+            raise ValueError(
+                f"output would overwrite the source sheet: {out_path}; "
+                "choose unused --names, a different --prefix, or a different --output directory; "
+                "no output files were written"
+            )
 
     for r, c, cell, out_path in prepared:
         cell.save(out_path)
