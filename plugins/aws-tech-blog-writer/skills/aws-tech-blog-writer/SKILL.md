@@ -3,7 +3,7 @@ name: aws-tech-blog-writer
 description: "Use when the user wants a post for the AWS Tech Blog (aws.amazon.com/ko/blogs/tech) about a project, PoC, or customer engagement built on AWS: a customer case study, an implementation walkthrough, or an architecture deep dive, even if they only say '블로그 글 써줘' with project documents attached. The deliverable, produced through the sibling skill aws-blog-review at the end of the pipeline, is a Word (.docx) file with colour-coded placeholders wherever only the author knows the fact. Korean triggers: AWS 기술 블로그 글 작성, AWS 블로그 기고, 테크 블로그 초안, 프로젝트 소개 블로그, 고객 사례 블로그, PoC 블로그, 블로그 포스팅 써줘. A finished draft that only needs a review goes to the sibling skill aws-blog-review."
 license: MIT
 metadata:
-  version: "3.3.0"
+  version: "3.4.0"
   source: "https://github.com/hi-space/hi-aws-skills"
 ---
 
@@ -137,7 +137,10 @@ The draft is finished but unchecked: no AWS statement has been tested against do
 mentions are unlinked wherever `03-research.md` had no URL for the service, and only its writer has read
 the prose. Everything from here (lint, fact-check, story review, report, revision, Word build) is the
 sibling skill `aws-blog-review`, which runs the plugin's `blog-fact-checker` and `blog-reviewer` agents in
-fresh contexts and applies their findings in one revision pass. Invoke it now, in this session, and
+fresh contexts, applies their findings in one revision pass, and ends that pass with the `humanizer-kr`
+plugin's rewrite over the whole text (its R4 step 7), because the lint does not catch figurative or
+translated-sounding prose. The thesis sentence you fixed in the plan is the most likely offender: state
+it literally in `02-plan.md` (what is used for what), not as an image (`두 자리`, `두 축`, `세 겹`). Invoke it now, in this session, and
 follow `../aws-blog-review/SKILL.md` from R1 with two differences that come from working inside a writer
 work directory:
 

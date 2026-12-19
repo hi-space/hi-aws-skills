@@ -3,7 +3,7 @@ name: aws-blog-review
 description: "Use when the user has a finished or nearly finished Korean AWS Tech Blog draft, as Markdown or a Word file, and asks to review, check, or proofread it before submission or after an editor sent it back: whether its AWS statements still match current documentation, whether anything is technically wrong, whether every figure is captioned, whether each AWS service is introduced by its official name with a documentation link, and whether the argument holds from opening to conclusion. Korean triggers: 블로그 리뷰, 블로그 검토, 이 글 검토해줘, 게재 전 점검, 기고 전 확인, 초안 리뷰, 원고 검수. Not for writing a post from project sources (that is aws-tech-blog-writer)."
 license: MIT
 metadata:
-  version: "3.3.0"
+  version: "3.4.0"
   source: "https://github.com/hi-space/hi-aws-skills"
 ---
 
@@ -26,7 +26,7 @@ Review Progress (copy into your reply and keep it updated):
 - [ ] R1  Intake                        -> draft.md, images/
 - [ ] R2  Lint | Fact-check | Story (parallel) -> lint.txt | 05-claims.md | story.md
 - [ ] R3  Report                        -> review-report.md                 [approval gate]
-- [ ] R4  Revision, one writer          -> revised.md, placeholders.md
+- [ ] R4  Revision, one writer, then humanizer-kr pass -> revised.md, placeholders.md
 - [ ] R5  Verified and built            -> <제목>.docx
 ```
 
@@ -125,7 +125,26 @@ in this order, which is `voice.md` §5 with structure added:
 6. Voice (W4 to W9, criterion F): fix the warnings the report kept; leave the author's sentence when
    the warning is a false positive and say so in the hand-back.
 
-Every edit traces to a finding ID; do not rewrite sentences the report did not name. Then:
+7. Humanizer pass over the whole text. Steps 1 to 6 touch only the sentences a finding names, and the
+   lint matches a fixed word list, so figurative and translated-sounding prose passes both: spatial
+   metaphors (`두 자리에서 일합니다`, `세 겹`, `경계`, `위쪽/아래쪽`, `잇다`, `넘기다`), software described
+   as a person, `~라는 뜻입니다`, `~의 출발점`. Copy `revised.md` to `revised.pre-humanize.md`, then
+   invoke the `humanizer-kr:rewrite` skill (Skill tool) on `<work>/revised.md` with this brief: remove
+   metaphor, figurative wording, translationese and AI-style phrasing; keep every fact, number, link,
+   placeholder, heading, figure number and the section order; the author's published posts (paths or
+   URLs from the brief, when there are any) are the voice sample. Apply the same wording to captions,
+   alt text and figure labels: a phrase removed from the body must not survive in a figure, so rebuild
+   any figure whose label changed and update `diagrams/manifest.md`. Then compare with
+   `revised.pre-humanize.md` and confirm no claim, modality or number changed
+   (`audit_korean_text.py --source revised.pre-humanize.md revised.md` from the humanizer-kr skill
+   directory lists `meaning-check` lines; its other findings are mostly noise for this genre).
+   If the humanizer-kr plugin is not installed, say so in the hand-back, give the install commands
+   (`claude plugin marketplace add https://github.com/hjongc/humanizer-kr.git`,
+   `claude plugin install humanizer-kr@humanizer-kr-marketplace`), and do the pass by hand against
+   `voice.md` §1.3: read the whole text once looking only for wording that is not literally true.
+
+Edits in steps 1 to 6 trace to a finding ID; do not rewrite sentences the report did not name. Step 7
+is the one pass that reads every sentence, and it changes wording only, never content. Then:
 
 ```bash
 python3 <writer-dir>/scripts/lint_blog.py <work>/revised.md --final --placeholders-out <work>/placeholders.md
@@ -155,7 +174,7 @@ In the user's language: the verdict; the paths of `review-report.md`, `revised.m
 a before-and-after line (lint errors and warnings, claims verified / corrected / unverified, story
 findings by severity); the section moves you made; the placeholders that remain by category; the items in
 `open-items.md` (details cut from the body because they could not be verified); and any stage skipped
-or not reviewed. While placeholders remain, the post is ready for the author's pass, not
+or not reviewed, including whether the humanizer-kr pass ran and what kinds of wording it changed. While placeholders remain, the post is ready for the author's pass, not
 for submission.
 
 ## Agents

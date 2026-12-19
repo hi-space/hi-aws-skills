@@ -137,3 +137,14 @@ node skills/aws-tech-blog-writer/scripts/build_docx.js blog-work/<slug>     # re
 ```bash
 pytest plugins/aws-tech-blog-writer/tests
 ```
+
+## 문체 점검에 humanizer-kr 사용 (3.4.0)
+
+lint는 정해진 단어 목록만 검사하므로 공간 은유("두 자리에서 일합니다", "세 겹"), 의인화, 번역투("~라는 뜻입니다")는 통과합니다. 3.4.0부터 `aws-blog-review`의 R4 마지막 단계에서 `humanizer-kr` 플러그인의 `humanizer-kr:rewrite`로 본문 전체를 다시 읽고 고칩니다. 사실, 수치, 링크, placeholder, 절 구성은 바꾸지 않으며, 고친 표현은 캡션, 대체 텍스트, 그림 라벨에도 똑같이 적용합니다.
+
+플러그인이 없으면 다음 명령으로 설치합니다.
+
+```bash
+claude plugin marketplace add https://github.com/hjongc/humanizer-kr.git
+claude plugin install humanizer-kr@humanizer-kr-marketplace
+```
