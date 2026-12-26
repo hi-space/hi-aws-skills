@@ -1,5 +1,6 @@
 """The generator, its checks and its files. Offline, without a browser."""
 import re
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -544,6 +545,15 @@ def test_a_film_keeps_the_colours_of_its_pictures(tmp_path):
     back = Image.frombytes("RGB", picture.size, seen.stdout)
     for i, colour in enumerate(drawn):
         assert max(abs(a - b) for a, b in zip(back.getpixel((i * 40 + 20, 20)), colour)) <= 3
+
+
+def test_render_says_which_svg_moves(tmp_path):
+    (tmp_path / "small").mkdir()
+    shutil.copy(SKILL / "examples" / "tool-exchange" / "diagram.py", tmp_path / "small" / "diagram.py")
+    lines = run("render", tmp_path / "small", "-o", tmp_path / "out", "--formats", "svg,moving-svg").stdout.splitlines()
+    still, moving = [next(line for line in lines if f"tool-exchange{end}" in line) for end in (".svg", "-moving.svg")]
+    assert "does not move" in still and "moves" in moving
+    assert "does not move" in run("render", tmp_path / "small", "-o", tmp_path / "one", "--formats", "svg").stdout
 
 
 def test_render_writes_every_format(tmp_path):

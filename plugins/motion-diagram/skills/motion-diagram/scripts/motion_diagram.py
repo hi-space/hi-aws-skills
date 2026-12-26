@@ -133,9 +133,9 @@ def inspected(options, diagram=None, motion: bool = True):
     return diagram, found
 
 
-def tell(path: Path) -> None:
+def tell(path: Path, note: str = "") -> None:
     size = path.stat().st_size
-    print(f"{size / 1e6:8.2f} MB  {path}" if size >= 1e6 else f"{size / 1e3:8.0f} KB  {path}")
+    print((f"{size / 1e6:8.2f} MB  {path}" if size >= 1e6 else f"{size / 1e3:8.0f} KB  {path}") + (f"   ({note})" if note else ""))
 
 
 def check(options) -> int:
@@ -164,14 +164,14 @@ def render(options) -> int:
     target = lambda kind: folder / f"{diagram.id}.{kind}"
     if "svg" in kinds:
         target("svg").write_text(film.finished(), encoding="utf-8")
-        tell(target("svg"))
+        tell(target("svg"), "the finished diagram, does not move" + ("" if "moving-svg" in kinds else "; the one that moves is --formats moving-svg"))
     if "png" in kinds:
         target("png").write_bytes(raster.png(film.finished(), round(film.layout.width * 2)))
         tell(target("png"))
     if "moving-svg" in kinds:
         path = folder / f"{diagram.id}-moving.svg"
         path.write_text(film.moving(), encoding="utf-8")
-        tell(path)
+        tell(path, "the whole film, moves in a browser")
     if "mp4" in kinds or "gif" in kinds:
         count = round(film.seconds * options.fps)
         width = options.width or round(film.layout.width)

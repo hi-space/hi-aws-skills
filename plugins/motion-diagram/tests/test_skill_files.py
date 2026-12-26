@@ -112,3 +112,9 @@ def test_force_is_told_where_it_works():
             assert all(name in sentence for name in takes), f"{doc.name}: {sentence}"
     assert "--force" in SKILL_MD
 
+
+def test_the_two_svg_files_are_told_apart():
+    for doc in (SKILL_MD, (PLUGIN / "README.md").read_text(encoding="utf-8")):
+        rows = [line for line in doc.splitlines() if line.startswith("| `") and ".svg`" in line]
+        moving, still = [next(r for r in rows if r.split("|")[1].count(end) and "cards/" not in r) for end in ("-moving.svg`", ">.svg`")]
+        assert moving != still and re.search("moves|움직", moving) and re.search("does not move|움직이지 않", still)

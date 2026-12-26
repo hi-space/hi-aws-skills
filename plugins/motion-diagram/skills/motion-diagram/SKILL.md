@@ -148,8 +148,10 @@ python3 $T render my-topic -o out-dark --page dark             # the same diagra
 |---|---|
 | `<id>.mp4` | about 1280 px wide, as the layout needs, 25 pictures per second: video, slides |
 | `<id>.gif` | 960 px, 12.5 per second: chat, documents, slides |
-| `<id>-moving.svg` | the whole film as one sharp file: web pages |
-| `<id>.svg`, `<id>.png` | the finished diagram, still |
+| `<id>-moving.svg` | the svg that moves: the whole film as one sharp file, for web pages |
+| `<id>.svg`, `<id>.png` | the finished diagram; does not move |
+
+Who asks for "a moving svg" gets `<id>-moving.svg`: say so when you name the files, because `<id>.svg` sounds like it and stands still. Only the svg files of single parts (section 7) move without `-moving` in their name.
 
 Before you hand anything over, open the png and one moment of the finished film: `ffmpeg -ss 12 -i out/<id>.mp4 -frames:v 1 look.png`. `doctor` prints where ffmpeg is.
 
