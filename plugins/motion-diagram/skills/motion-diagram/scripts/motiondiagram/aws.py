@@ -84,13 +84,24 @@ def short(name: str) -> str:
     return bare.replace("-", " ").replace("_", " / ")
 
 
+def _resource(name: str, said: str) -> set[str]:
+    """How people say a part of a service: the short name of the service and the part, S3 Object, or the part alone when the
+    service is already in its name, S3 Vectors. The part alone without its service, such as Snapshot, says too little."""
+    if not name.startswith("Res_") or said.count(" / ") != 1:
+        return set()
+    service, part = said.split(" / ")
+    service, part = re.sub(r"^(AWS|Amazon) ", "", service), re.sub(r"^(AWS|Amazon) ", "", part)
+    called = {_plain(service), *(alias for alias, full in SHORT.items() if full == "Arch_" + name.split("_")[1])}
+    return {alias + _plain(part) for alias in called} | ({part} if any(_plain(part).startswith(alias) for alias in called) else set())
+
+
 @lru_cache(maxsize=1)
 def _names() -> dict[str, list[str]]:
     """{letters and digits of a way to write it: official names}, the vendor's name may be left out."""
     found: dict[str, list[str]] = {}
     for name in sorted(_pack(), key=lambda n: ("Arch_" not in n, n)):
         said = short(name)
-        for way in {name, name.rsplit("/", 1)[-1], re.sub(r"_(48|32)(?=$|_)", "", name), said, re.sub(r"^(AWS|Amazon) ", "", said)}:
+        for way in {name, name.rsplit("/", 1)[-1], re.sub(r"_(48|32)(?=$|_)", "", name), said, re.sub(r"^(AWS|Amazon) ", "", said), *_resource(name, said)}:
             if name not in found.setdefault(_plain(way), []):
                 found[_plain(way)].append(name)
     return found
@@ -99,8 +110,9 @@ def _names() -> dict[str, list[str]]:
 def find(name: str) -> str:
     """The official file name for a full or short name. Close is not enough."""
     wanted, names = _plain(str(name).removesuffix(".svg")), _names()
-    alias = SHORT.get(wanted) or SHORT.get(re.sub(r"^(aws|amazon)", "", wanted))
-    fits = names.get(wanted) or (names.get(_plain(alias)) if alias else None)
+    bare = re.sub(r"^(aws|amazon)", "", wanted)
+    alias = SHORT.get(wanted) or SHORT.get(bare)
+    fits = names.get(wanted) or (names.get(_plain(alias)) if alias else names.get(bare))
     if fits:
         services = [n for n in fits if "Arch_" in n]
         if len(fits) == 1 or len(services) == 1:

@@ -47,6 +47,9 @@ def test_the_files_are_those_of_the_sibling_plugin():
     ("AWS Lambda", "Arch_AWS-Lambda_48"), ("lambda", "Arch_AWS-Lambda_48"), ("Arch_AWS-Lambda_48", "Arch_AWS-Lambda_48"), ("Arch_AWS-Lambda_48.svg", "Arch_AWS-Lambda_48"),
     ("Amazon S3", "Arch_Amazon-Simple-Storage-Service_48"), ("S3 Bucket", "Res_Amazon-Simple-Storage-Service_Bucket_48"), ("Users", "Res_Users_48_Light"),
     ("EC2 Auto Scaling", "Arch_Amazon-EC2-Auto-Scaling_48"), ("Region", "Region_32"),
+    ("S3 Vectors", "Res_Amazon-Simple-Storage-Service_S3-Vectors_48"), ("Amazon S3 Vectors", "Res_Amazon-Simple-Storage-Service_S3-Vectors_48"),
+    ("S3 Object", "Res_Amazon-Simple-Storage-Service_Object_48"), ("DynamoDB Accelerator", "Res_Amazon-DynamoDB_Amazon-DynamoDB-Accelerator_48"),
+    ("EBS Snapshot", "Res_Amazon-Elastic-Block-Store_Snapshot_48"), ("VPC NAT Gateway", "Res_Amazon-VPC_NAT-Gateway_48"),
 ])
 def test_names_people_use(said, official):
     assert aws.find(said) == official
@@ -61,6 +64,13 @@ def test_an_icon_that_exists_in_two_colours_has_to_be_named():
     with pytest.raises(aws.UnknownIcon, match="can be Analytics/Arch_Amazon-Kinesis-Video-Streams_48, Media-Services/Arch_"):
         aws.find("Kinesis Video Streams")
     assert aws.find("Media-Services/Arch_Amazon-Kinesis-Video-Streams_48") != aws.find("Analytics/Arch_Amazon-Kinesis-Video-Streams_48")
+
+
+@pytest.mark.parametrize("said", ["Vectors", "Snapshot", "S3 Vector", "Object", "Instance"])
+def test_a_part_of_a_name_is_not_guessed(said):
+    """It fits several services, or is only close: the names are told, none is taken."""
+    with pytest.raises(aws.UnknownIcon, match="can be .*Res_|the closest are .*Res_"):
+        aws.find(said)
 
 
 @pytest.mark.parametrize("said, hint", [("Dynamo", "Arch_Amazon-DynamoDB_48"), ("AgentCore Runtime", "Arch_Amazon-Bedrock-AgentCore_48"), ("Lamda", "Arch_AWS-Lambda_48"), ("Kubernetes Magic", "Kubernetes"), ("", "")])

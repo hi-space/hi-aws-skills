@@ -99,7 +99,7 @@ dict(id="api", name="요청 수신", term="Amazon API Gateway", shape="open", at
 dict(source="bucket", target="function", label="이벤트(JSON)", leave=(468, 218), enter=(712, 218))                                                # from icon to icon
 ```
 
-- Names: the official file name (`Res_Amazon-EC2_Instance_48`), the same without its ends (`AWS Lambda`, `Lambda`), or a short name in daily use (`S3`, `SQS`, `ALB`). The name on screen is the current name of the service, in `term`.
+- Names: the official file name (`Res_Amazon-EC2_Instance_48`), the same without its ends (`AWS Lambda`, `Lambda`), or a short name in daily use (`S3`, `SQS`, `ALB`). A part of a service goes by the service and its own name (`S3 Vectors`, `S3 Object`, `EBS Snapshot`); the part alone (`Snapshot`) is not enough, and the error lists what it could be. The name on screen is the current name of the service, in `term`.
 - A service (`Arch_...`) is a coloured square and stands on any page. A resource (`Res_...`) is a drawing without a ground: an instance, a bucket, a user. Many are dark, so take a light page; `check` warns when one can hardly be seen.
 - Groups are `AWS Cloud`, `AWS account`, `Region`, `Availability Zone`, `VPC`, `Private subnet`, `Public subnet`, `Security group`, `Auto Scaling group` and `Corporate data center`. The outer frame goes first in the list.
 - 48 to 96 px suit a part of its own; 16 px is the least. One icon for each part.
