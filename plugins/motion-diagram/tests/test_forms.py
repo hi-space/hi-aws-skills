@@ -420,3 +420,46 @@ def test_the_page_can_be_chosen_when_rendering(tmp_path):
         assert done.returncode == 0, done.stdout + done.stderr
         assert Image.open(tmp_path / "out" / "robot-sim-to-real.png").convert("RGB").getpixel((4, 4)) == seen
     assert "neither light nor dark enough" in run("render", GRID / "robot-grid", "-o", tmp_path / "x", "--page", "#808080").stderr
+
+
+# --- the ring round the number that is being told ------------------------------
+LONG = dict(name="검색", term="Amazon Bedrock Knowledge Bases, Retrieve", shape="open", width=200, scene=bare)
+
+
+def rung(**more):
+    """The ring in pixels, and every line of words but the number and its name, as the film draws them."""
+    made = build(dict(id="long", title="예시 화면", canvas=(960, 600), cards=[dict(id="find", at=(480, 250), **{**LONG, **more})]))
+    film = Film(made)
+    svg = film.frame(film.slots[0].end - .5)
+    rings = [tuple(map(float, one)) for one in re.findall(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="17"', svg)]
+    assert len(rings) == 1, "the part that is told has a ring round its number"
+    return made, svg, (*rings[0], 17)
+
+
+@pytest.mark.parametrize("side", ["below", "above", "left", "right"])
+@pytest.mark.parametrize("term", ["Amazon Bedrock Knowledge Bases, Retrieve", "질문과 의미가 비슷한 문서 조각을 찾는 검색", "Find"])
+def test_the_ring_never_lies_on_the_words_below_it(side, term):
+    """Drawn once with the term and once without: where the ring is, the pictures have to be the same."""
+    made, svg, (x, y, r) = rung(words=side, term=term)
+    without = re.sub(rf'<path aria-label="{re.escape(term)}"[^>]*/>', "", svg)
+    assert without != svg
+    box = [round(v) for v in (x - r - 1.2, y - r - 1.2, x + r + 1.2, y + r + 1.2)]
+    one, two = (raster.image(picture, 960).convert("RGB").crop(box) for picture in (svg, without))
+    touched = [i for i, (a, b) in enumerate(zip(one.getdata(), two.getdata()))
+               if a != b and math.dist((i % one.width + .5, i // one.width + .5), (one.width / 2, one.height / 2)) < r + 1.2]
+    assert not touched, f"{len(touched)} pixels of the term lie under the ring"
+    assert "ring" not in told(checks.findings(made, motion=False))
+
+
+def test_check_finds_a_ring_on_words(monkeypatch):
+    from motiondiagram import card
+    made = rung()[0]
+    monkeypatch.setattr(card, "RING_ROOM", 0)           # the term as near to the name as it used to be
+    assert "the ring round its number lies on its own words 'Amazon Bedrock Knowledge Bases, Retrieve'" in told(checks.findings(made, motion=False))
+
+
+def test_check_finds_a_ring_on_the_words_of_another_part():
+    x, y, _ = rung()[2]
+    made = build(dict(id="two", title="예시 화면", canvas=(960, 600), cards=[
+        dict(id="find", at=(480, 250), **LONG), dict(id="near", at=(240, 480), **{**LONG, "name": "이웃", "term": ""}, words=(x - 30, y - 12), number=False)]))
+    assert "the ring round its number lies on the words of 'near'" in told(checks.findings(made, motion=False))

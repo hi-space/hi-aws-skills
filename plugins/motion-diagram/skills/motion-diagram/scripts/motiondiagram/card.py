@@ -16,6 +16,7 @@ NAME_SIZE, TERM_SIZE, LINE_SIZE = 22, 13, 16.5
 NAME_Y, TERM_Y, LINE_Y, EDGE = 197, 213, 230, 16
 TEXT_X = 51                         # where the name starts when a number stands before it
 PIECE_NAME, PIECE_TERM, NUMBER_ROOM = 23, 14, 34        # the same for a disc or an open piece
+RING, RING_LINE, RING_ROOM = 17, 2.4, 5         # the ring round the number of an open piece while it is told, and how much lower a term stands that would lie under it
 
 
 # --- sizes -------------------------------------------------------------------
@@ -39,11 +40,36 @@ def _rows(card: Card, number: bool = True) -> list[tuple]:
     """The words of a disc or an open piece: (base line, words, size, weight, colour, room before them)."""
     out, y = [(20, card.name, PIECE_NAME, 700, INK, NUMBER_ROOM if number and card.counted else 0)], 20
     if card.term:
-        y += 19
+        y += 19 + (RING_ROOM if _under_ring(card, out[0][5]) else 0)
         out.append((y, card.term, PIECE_TERM, 500, mix(card.color, INK, .35), 0 if card.words in ("below", "above") else out[0][5]))
     for i, words in enumerate(card.line.split("\n") if card.line else ()):
         y += 23 if i else 26
         out.append((y, words, LINE_SIZE, 400, SUB, 0))
+    return out
+
+
+def _under_ring(card: Card, before: float) -> bool:
+    """Would the ring lie on the first letters of the term? It does when the words are centred and the term is not much shorter than number and name."""
+    if card.shape != "open" or not before or card.words not in ("below", "above"):
+        return False
+    name, term = before + glyphs.width(card.name, PIECE_NAME, 700), glyphs.width(card.term, PIECE_TERM, 500)
+    return (name - term) / 2 < 13 + RING + RING_LINE / 2
+
+
+def ring(card: Card, box: Box) -> tuple[float, float, float] | None:
+    """Middle and outer radius of the ring round the number, for an open piece whose words stand in `box`."""
+    if card.shape != "open" or not card.counted:
+        return None
+    x = box.x + (box.w - NUMBER_ROOM - glyphs.width(card.name, PIECE_NAME, 700)) / 2 if card.words in ("below", "above") else box.x
+    return x + 13, box.y + 12, RING + RING_LINE / 2
+
+
+def rows(card: Card, box: Box) -> list[tuple[str, Box]]:
+    """Every line of words of a disc or an open piece with the room it takes, as `words` draws them."""
+    out, centred = [], card.words in ("below", "above")
+    for y, said, size, weight, _, before in _rows(card):
+        wide = glyphs.width(said, size, weight)
+        out.append((said, Box(box.x + before + ((box.w - before - wide) / 2 if centred else 0), box.y + y - size * .82, wide, size * 1.02)))
     return out
 
 
@@ -118,6 +144,6 @@ def words(card: Card, box: Box, number: bool = True, glow: float = 0, page: Page
         if before and words == card.name:
             out.append(circle(x + 13, box.y + y - 8, 13, card.color) + text(x + 13, box.y + y - 2, card.number, 17, CANVAS, 700))
             if glow > 0:
-                out.append(circle(x + 13, box.y + y - 8, 17, stroke=card.color, sw=2.4, stroke_opacity=round(glow, 3)))
+                out.append(circle(x + 13, box.y + y - 8, RING, stroke=card.color, sw=RING_LINE, stroke_opacity=round(glow, 3)))
         out.append(text(x + before, box.y + y, words, size, tint, weight, "start"))
     return page.paint("".join(out))

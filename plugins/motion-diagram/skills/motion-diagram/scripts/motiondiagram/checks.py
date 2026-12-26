@@ -14,7 +14,7 @@ from itertools import combinations, product
 from statistics import median
 
 from . import aws, glyphs, raster, wording
-from .card import EDGE, LINE_SIZE, NAME_SIZE, TERM_SIZE, TEXT_X, face, own_backdrop, picture, piece
+from .card import EDGE, LINE_SIZE, NAME_SIZE, TERM_SIZE, TEXT_X, face, own_backdrop, picture, piece, ring, rows
 from .colors import CANVAS, contrast, rgb
 from .film import CAPTION_SIZE, HOLD, LIGHT, READING, Film, Ground
 from .layout import CARD_W, MARGIN, SUBTITLE_SIZE, TITLE_SIZE, Box, Layout, arrange, crosses_box, length, segments, spot
@@ -205,6 +205,19 @@ def _away(at, box: Box, disc: bool) -> float:
     return math.hypot(max(box.x - at[0], 0, at[0] - box.right), max(box.y - at[1], 0, at[1] - box.bottom))
 
 
+def _ringed(diagram: Diagram, layout: Layout, key: str, circle: tuple | None, fixed: list) -> list[Finding]:
+    """The ring that is drawn round a number while its part is told comes and goes, so the finished picture does not show what it covers."""
+    if not circle:
+        return []
+    x, y, r = circle
+    covers = lambda box: math.hypot(max(box.x - x, 0, x - box.right), max(box.y - y, 0, y - box.bottom)) < r
+    told = [(f"its own words {said!r}", box) for said, box in rows(diagram.cards[key], layout.names[key])]
+    told += [(f"the words of {other!r}", box) for other in layout.names if other != key for _, box in rows(diagram.cards[other], layout.names[other])]
+    told += [(f"the label {label.text!r}", label.box) for label in layout.labels.values()] + fixed
+    return [Finding("error", f"card {key}", f"the ring round its number lies on {what}; give them more room, or put the words on another side with words=")
+            for what in dict.fromkeys(what for what, box in told if covers(box))]
+
+
 def _placed(diagram: Diagram, layout: Layout) -> list[Finding]:
     """Everything stands where its author put it, so everything is looked at: pieces, words, lines and labels against each other."""
     found, few = [], 6
@@ -246,6 +259,9 @@ def _placed(diagram: Diagram, layout: Layout) -> list[Finding]:
     for (one, first), (two, second) in combinations(layout.names.items(), 2):
         if first.meets(second):
             say(f"card {one}", f"its words lie on the words of {two!r}")
+
+    for key, box in layout.names.items():
+        found += _ringed(diagram, layout, key, ring(diagram.cards[key], box), fixed)
 
     for c in diagram.connectors:
         where, route = f"connector {c.id}", layout.routes[c.id]

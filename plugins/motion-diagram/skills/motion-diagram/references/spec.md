@@ -112,6 +112,7 @@ Frame 0 is the finished diagram, for previews and slides. It clears within .3 s,
 | runs through the picture of ... | lead the line round with `points` or `bend` |
 | starts ... px away from ..., ends ... px away from ... | begin and end `points` inside the cards, or name the side with `leave` and `enter` |
 | passes ... px away from ..., which should ride on it | put the card on the line: the same `y` for a level line |
+| the ring round its number lies on ... | the ring is seen only while the part is told: move the other words away, or put these on another side |
 | has no room | move the two cards apart: a line needs 40 px |
 | no step lights it | add a step, or take the card out |
 | comes only in step ..., so the line would hang in the air | name both cards in `light`, or draw the line in the later step |
