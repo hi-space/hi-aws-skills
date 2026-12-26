@@ -1,4 +1,4 @@
-<!-- Rewritten for scene-film from sound.md of HyperFrames v0.10.70 (Apache-2.0): sound is synthesised from a cue sheet instead of fetched. See ../UPSTREAM.md. -->
+<!-- Rewritten for the scene engine from sound.md of HyperFrames v0.10.70 (Apache-2.0): sound is synthesised from a cue sheet instead of fetched. See ../UPSTREAM.md. -->
 
 # Sound
 

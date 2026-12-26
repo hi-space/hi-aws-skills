@@ -1,8 +1,8 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: Studio, footage and hosted parts removed; fonts and lengths rewritten for this toolkit. See ../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: Studio, footage and hosted parts removed; fonts and lengths rewritten for this toolkit. See ../UPSTREAM.md. -->
 
 # Film format
 
-The detail behind the contract in `SKILL.md`.
+The detail behind the contract in `../GUIDE.md`.
 
 ## Shape of a film folder
 

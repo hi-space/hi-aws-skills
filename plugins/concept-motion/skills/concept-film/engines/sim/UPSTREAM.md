@@ -1,4 +1,6 @@
-# Where sim-film comes from
+# Where the sim engine comes from
+
+> Until plugin version 1.0.0 this folder was the skill `sim-film`. In 2.0.0 its `SKILL.md` became `GUIDE.md`, and what is the same for every style moved to the `SKILL.md` of concept-film. The font and the sound engine moved to `../../common/`, one copy for all engines. Where this file says `SKILL.md`, it means both.
 
 - Source: https://github.com/whaleyxbt/claude-motion (MIT, licence text in `LICENSE.upstream`)
 - Taken at: commit `6f80380` (2026-11-08)
@@ -7,7 +9,8 @@
 ## Kept
 
 - The page-to-video pipeline: `sims/` (kit, `build.mjs`, `capture.mjs`, `beats.py`) and its security tests.
-- The sound engine `sfx/`, the contact sheet and waveform scripts.
+- The sound engine, now in `../../common/sfx/`; since 2.0.0 it also reads the cue sheets of the scene engine (a `.js` timeline, or only `DURATION`).
+- The contact sheet and waveform scripts.
 - The three web examples: `engine`, `crawlers`, `dossier`.
 - The Remotion part (`src/`, its timeline, cue sheet and commands), now in `toolkit-remotion/` and installed only on request.
 - The motion, sound and review rules with their numbers.

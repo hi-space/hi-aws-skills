@@ -1,4 +1,4 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: the first paragraph ties it to the plan. See ../../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: the first paragraph ties it to the plan. See ../../UPSTREAM.md. -->
 
 # Characters
 

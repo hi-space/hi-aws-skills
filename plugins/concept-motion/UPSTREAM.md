@@ -1,12 +1,12 @@
 # Upstream
 
-concept-motion brings three open-source projects into one plugin, one skill each. Each skill folder keeps its own `UPSTREAM.md` with what was kept, changed and left out, and `LICENSE.upstream` with the original licence.
+concept-motion brings three open-source projects into one skill, `concept-film`, as three separate engines. Each engine folder under `skills/concept-film/engines/` keeps its own `UPSTREAM.md` with what was kept, changed and left out, and `LICENSE.upstream` with the original licence.
 
-| Skill | Source | Taken at | Licence |
+| Engine | Source | Taken at | Licence |
 |---|---|---|---|
-| `scene-film` | https://github.com/heygen-com/hyperframes | commit `f2bb82f` (2026-12-25), CLI 0.10.70 | Apache-2.0 |
-| `sim-film` | https://github.com/whaleyxbt/claude-motion | commit `6f80380` (2026-11-08) | MIT |
-| `explainer-film` | https://github.com/doorlessai/explainer-video | commit `1dbcafc` (2026-12-25) | MIT |
+| `scene` (1.0.0: skill `scene-film`) | https://github.com/heygen-com/hyperframes | commit `f2bb82f` (2026-12-25), CLI 0.10.70 | Apache-2.0 |
+| `sim` (1.0.0: skill `sim-film`) | https://github.com/whaleyxbt/claude-motion | commit `6f80380` (2026-11-08) | MIT |
+| `place` (1.0.0: skill `explainer-film`) | https://github.com/doorlessai/explainer-video | commit `1dbcafc` (2026-12-25) | MIT |
 
 ## The same in all three
 
@@ -17,6 +17,8 @@ concept-motion brings three open-source projects into one plugin, one skill each
 - Numbers come from the user's material or from the picture itself, or are marked as an example.
 - No accounts, telemetry, feedback, uploads, paid services or public preview servers.
 - A film is made in a folder of its own with pinned packages. The skill folder is never written to.
-- Each skill folder works when it is copied or linked alone.
+- The skill folder works when it is copied or linked alone.
+
+Only the font and the sound engine of `scene` and `sim` are shared, in `common/`. The rendering engines and the sound code of `place` stay apart: their sources are built differently.
 
 Upstream changes are not merged automatically.

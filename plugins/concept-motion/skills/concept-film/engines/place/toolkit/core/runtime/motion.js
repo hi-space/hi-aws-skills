@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/motion.js
+ * concept-film, place engine · core/runtime/motion.js
  * Interpolation, easings, springs in closed form, seeded random numbers and noise, and timeline helpers. Every result
  * depends on its arguments only, so the same second of a film always looks the same.
  */

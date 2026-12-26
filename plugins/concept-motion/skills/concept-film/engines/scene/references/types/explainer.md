@@ -1,4 +1,4 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: the opening rule is replaced and the table of what moves is new. See ../../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: the opening rule is replaced and the table of what moves is new. See ../../UPSTREAM.md. -->
 
 # Explaining how something works
 

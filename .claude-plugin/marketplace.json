@@ -35,7 +35,7 @@
     {
       "name": "concept-motion",
       "source": "./plugins/concept-motion",
-      "description": "Animated films that explain how a technology or a system works, drawn by code and rendered on this computer. Three skills: scene-film (designed scenes, step by step, HyperFrames), sim-film (one continuous simulation of many moving things or one 3D object, from claude-motion), explainer-film (realistic places, machines and cutaways, horizontal and vertical, from explainer-video). On-screen captions, synthesised sound, no accounts and no uploads. Not AWS-specific."
+      "description": "Films (mp4) that explain how a technology or a system works, drawn by code and rendered on this computer. One skill, concept-film, plans the explanation and picks the style: designed scenes step by step (HyperFrames), one continuous simulation or 3D object, or realistic places and machines with cutaways; horizontal or vertical. Captions on screen, synthesised sound, no accounts, no uploads. Successor of the scene-film, sim-film and explainer-film skills of 1.0.0."
     },
     {
       "name": "demo-video-recorder",

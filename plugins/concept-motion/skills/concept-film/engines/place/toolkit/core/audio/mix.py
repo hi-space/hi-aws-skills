@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-explainer-film · core/audio/mix.py
+concept-film, place engine · core/audio/mix.py
 Mixes the sound of a film to one WAV of exactly the film's length:
 1. The sound effects, each at its event's time (`[{t, sfx, gain, pan}]`).
 2. The music bed, 9 dB quieter while somebody speaks.

@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/stage.js
+ * concept-film, place engine · core/runtime/stage.js
  * The film's stage: one 2D canvas in 16:9 or 9:16, drawn as a pure function of time, with a list of every text box
  * that `readcheck` uses to find cut-off and overlapping text.
  */

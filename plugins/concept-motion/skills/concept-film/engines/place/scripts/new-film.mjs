@@ -3,7 +3,7 @@
  * Creates a film folder with everything a film needs: the engine, the style demos, the Korean font, a first film and
  * the pinned packages. The skill folder itself is never written to.
  *
- *   node <skill>/scripts/new-film.mjs <dir> [--from starter|<example>] [--no-install]
+ *   node <skill>/engines/place/scripts/new-film.mjs <dir> [--from starter|<example>] [--no-install]
  */
 
 import { spawnSync } from "node:child_process";
@@ -13,8 +13,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { findChromeExecutable, needFfmpeg, pythonWith } from "../toolkit/core/env.mjs";
 
-const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EXAMPLES = fs.readdirSync(path.join(SKILL, "examples")).filter((d) => fs.existsSync(path.join(SKILL, "examples", d, "index.html")));
+const ENGINE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const COMMON = path.resolve(ENGINE, "../../common"); // what the engines of concept-film share
+const EXAMPLES = fs.readdirSync(path.join(ENGINE, "examples")).filter((d) => fs.existsSync(path.join(ENGINE, "examples", d, "index.html")));
 const USAGE = `Usage: node new-film.mjs <dir> [--from ${["starter", ...EXAMPLES].join("|")}] [--no-install]
 <dir> is a new or empty folder. --from chooses the film to start from. --no-install leaves out the packages.`;
 
@@ -48,9 +49,9 @@ if (fs.existsSync(dir) && (!fs.statSync(dir).isDirectory() || fs.readdirSync(dir
 // Leftovers from running the toolkit in place never travel into a film.
 const GENERATED = new Set(["node_modules", "out", "__pycache__", ".DS_Store"]);
 const copy = (src, dest) =>
-  fs.cpSync(path.join(SKILL, src), path.join(dir, dest), { recursive: true, filter: (file) => !GENERATED.has(path.basename(file)) });
+  fs.cpSync(path.join(ENGINE, src), path.join(dir, dest), { recursive: true, filter: (file) => !GENERATED.has(path.basename(file)) });
 copy("toolkit", ".");
-copy("assets/fonts", "assets/fonts");
+copy(path.relative(ENGINE, path.join(COMMON, "fonts")), "assets/fonts");
 if (from !== "starter") {
   fs.rmSync(path.join(dir, "film"), { recursive: true });
   copy(path.join("examples", from), "film");

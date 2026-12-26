@@ -1,4 +1,4 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: planning starts from a technical explanation; promo, brand and paid parts removed. See ../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: planning starts from a technical explanation; promo, brand and paid parts removed. See ../UPSTREAM.md. -->
 
 # Plan and storylines
 
@@ -8,7 +8,7 @@ Read this before building a new film. Skip it for an edit to an existing one. Wh
 
 ## 1. The plan
 
-The eight rows are in `../SKILL.md` under "The plan". Fill all of them before any code.
+The eight rows are in `SKILL.md` of the skill under "Plan the film". Fill all of them before any code.
 
 Look the subject up first: the person's material, then official documentation, the paper or the standard. Memory is not a source for a number, a limit, a product name or the order of the steps.
 

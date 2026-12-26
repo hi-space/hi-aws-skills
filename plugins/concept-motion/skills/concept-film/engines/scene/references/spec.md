@@ -1,4 +1,4 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: the plan comes first and the template is a file of its own. See ../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: the plan comes first and the template is a file of its own. See ../UPSTREAM.md. -->
 
 # The spec
 

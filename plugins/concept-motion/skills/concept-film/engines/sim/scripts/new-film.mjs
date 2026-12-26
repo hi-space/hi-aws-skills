@@ -3,15 +3,16 @@
 // Korean font, an empty stage (or an example, on request) and pinned packages.
 // The skill folder itself is never written to.
 //
-//   node <skill>/scripts/new-film.mjs <dir> [--from starter|<example>] [--name film]
+//   node <skill>/engines/sim/scripts/new-film.mjs <dir> [--from starter|<example>] [--name film]
 //        [--remotion] [--no-install]
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXAMPLES = fs.readdirSync(path.join(SKILL, 'examples')).filter((d) => fs.existsSync(path.join(SKILL, 'examples', d, 'main.js')));
+const ENGINE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const COMMON = path.resolve(ENGINE, '../../common'); // what the engines of concept-film share
+const EXAMPLES = fs.readdirSync(path.join(ENGINE, 'examples')).filter((d) => fs.existsSync(path.join(ENGINE, 'examples', d, 'main.js')));
 const argv = process.argv.slice(2);
 const flag = (k) => {
   const i = argv.indexOf(`--${k}`);
@@ -45,10 +46,11 @@ if (fs.existsSync(dir) && fs.readdirSync(dir).length) fail(`${dir} already has f
 const GENERATED = new Set(['node_modules', '__pycache__', 'out', 'dist', '.remotion', '.DS_Store']);
 const copy = (src, dest) => fs.cpSync(src, dest, {recursive: true, filter: (f) => !GENERATED.has(path.basename(f))});
 fs.mkdirSync(dir, {recursive: true});
-copy(path.join(SKILL, 'toolkit'), dir);
-if (remotion) copy(path.join(SKILL, 'toolkit-remotion'), dir);
-copy(path.join(SKILL, 'assets/fonts'), path.join(dir, 'sims/kit/fonts'));
-copy(from === 'starter' ? path.join(SKILL, 'starter') : path.join(SKILL, 'examples', from), path.join(dir, 'sims', name));
+copy(path.join(ENGINE, 'toolkit'), dir);
+copy(path.join(COMMON, 'sfx'), path.join(dir, 'sfx'));
+if (remotion) copy(path.join(ENGINE, 'toolkit-remotion'), dir);
+copy(path.join(COMMON, 'fonts'), path.join(dir, 'sims/kit/fonts'));
+copy(from === 'starter' ? path.join(ENGINE, 'starter') : path.join(ENGINE, 'examples', from), path.join(dir, 'sims', name));
 console.log(`${dir}\n  sims/${name}/  ${from === 'starter' ? 'an empty stage and a plan to fill in: write plan.md first' : `a copy of the "${from}" example, for studying or changing that film`}`);
 
 if (install) {

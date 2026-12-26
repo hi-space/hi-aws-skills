@@ -1,48 +1,23 @@
----
-name: sim-film
-description: Use when the user wants to see how something works technically, explained by a simulation or by one 3D object in motion - hundreds of robots, agents, requests or particles that move by their own rules, one machine the camera circles or flies through, or the same system shown in two states in one frame (virtual and real, before and after, with and without a mechanism). The result is one continuous film with sound, by default 1920x1080 and 60 fps. Not for a concept told in several separate scenes (scene-film), realistic places, cutaway machines or a vertical cut (explainer-film), a diagram whose parts appear one by one (motion-diagram), or a recording of a web UI (recording-demo-videos). Korean triggers - 시뮬레이션 영상, 시뮬레이션으로 보여줘, 시뮬레이션으로 설명해줘, 작동 원리 3D, 3D로 움직이게 보여줘, 수백 대가 움직이는 영상, 에이전트가 움직이는 영상, 입자가 움직이는 영상, 가상과 현실 비교 영상.
----
+# The sim engine
 
-# Sim film
+One continuous scene in which a system does its real job while the camera moves around it. The scene is a web page whose `render(t)` is a pure function of time. It is captured frame by frame to video, and the same page also plays offline as one HTML file.
 
-A technical explanation by running the thing: one continuous scene in which a system does its real job while the camera moves around it. The scene is a web page whose `render(t)` is a pure function of time. It is captured frame by frame to video, and the same page also plays offline as one HTML file.
+The plan, the words on screen and the hand-over are the same for every style and stand in [SKILL.md](../../SKILL.md); this guide is the rest.
 
 `$S` below is the folder this file is in. Needs Node 20 or later, Python 3, ffmpeg and a Chromium (`npx playwright install chromium`, or `$CHROMIUM`).
 
-## Defaults for a short request
-
-A one-line request is enough to start. Make these choices, build the film, and state them with the result.
+## Defaults of this style
 
 | | |
 |---|---|
 | Format | 1920x1080, 60 fps, 40 to 60 s |
-| Text on screen | the language of the request; Pretendard is bundled for Korean |
-| Narration | none, the captions explain |
-| Sound | synthesised from the film's own timeline (`sfx/`) |
-| Numbers | counted from what moves on screen and recounted by a small check, or taken from the user's material with its source, or marked on screen as an example |
+| Numbers | counted from what moves on screen and recounted by a small check; the other sources as in SKILL.md |
 | AI models, companies, products | drawn as what they do in this film; colours come from the subject or from the user's brand |
 | Engine | the `sims/` page. Remotion only when the user asks for it: [references/remotion.md](references/remotion.md) |
 
-## Plan the film
+## What this style adds to the plan
 
-The film's job is a technical explanation: afterwards a viewer can say how the thing works and why. The order of the film is the order in which the system works.
-
-`sims/<film>/plan.md` comes with both tables empty. Fill them in before any code and before opening an example: a plan written next to a finished film turns into that film.
-
-**What it explains** (every row)
-
-| Row | Decide |
-|---|---|
-| Takeaway | one sentence of cause and effect the viewer can repeat: it works because ... |
-| Parts | the real components, each with the technical name practitioners use; in Korean text the original term beside it where that is usual, e.g. 도메인 랜덤화(Domain Randomization) |
-| Steps | 4 to 6, in the order the system does them; for each one what goes in, what happens inside, what comes out |
-| What moves | the data or material passed between the parts, drawn as what it is: a request, a vector, a reward, a joint angle |
-| Why | what on screen proves the reason |
-| Limit | one condition under which it fails or costs something. It gets a caption of its own or a sentence in the last one |
-| Example | a work situation a practitioner would recognise |
-| Facts | every number and claim with its source, or marked on screen as an example |
-
-Check the terms and claims against the user's material or official documentation now, not after the render, and note the sources in `plan.md`. Reading public documentation is fine; names and figures from the user's project stay out of the search.
+`sims/<film>/plan.md` comes with two empty tables: the eight rows of [SKILL.md](../../SKILL.md), and the one below. Fill them in before any code and before opening an example: a plan written next to a finished film turns into that film. "Why" is here what on screen proves the reason. Note the source of every term and claim in `plan.md` now, not after the render.
 
 **How it is shown** (this film's own answers)
 
@@ -55,17 +30,7 @@ Check the terms and claims against the user's material or official documentation
 | Captions | each has the step's technical name as a small label, a short heading that is a noun phrase, and one or two sentences: what happens, and how or why. Where they stand and how they look belongs to this film |
 | Palette | from the subject or the user's brand |
 
-**Words on screen** say literally what happens, in the terms of the field.
-
-| Words | What they are |
-|---|---|
-| Title of the film | a noun phrase: the subject, and what is shown of it, such as 로봇의 Sim-to-Real 학습 과정. No sentence, comma, question or slogan. For the file, the page and the reply, not on screen |
-| Heading | the technical term of the step, such as 어텐션(Attention), or a noun phrase |
-| Name, label | the part or the data as the field calls it; on a connection only the data that is passed: 이미지, 관절 각도 |
-| Caption | one or two complete sentences with their full stops. Its subject is the component, program, person or data the sentence is about, its verb the one the field uses: 입력받다, 출력하다, 호출하다, 실행하다, 저장하다, 갱신하다. In Korean 합니다, unless the user writes otherwise |
-| Note | a word or two in small type: 예시, 감속 재생, a unit, a source |
-
-A sentence is right when it could stand in the documentation of the system as it is: no metaphor, nothing likened to something else, nothing that sounds translated (에 의해, 을 통해, A가 아니라 B), and the name of a thing instead of 이것 or 여기. Write "LLM은 이전 대화를 저장하지 않습니다" for "LLM은 지난 대화를 기억하지 못해요", and "의미가 비슷하면 벡터 간 거리가 가깝습니다" for "뜻이 가까우면 지도에서 가까이 있어요". The technical term stays on screen and is explained; it is not swapped for a vaguer word.
+**Its captions** are one or two complete sentences with their full stops.
 
 **Devices, only when the subject asks for one.** None is required, and a film rarely needs more than two.
 
@@ -119,4 +84,4 @@ A long capture finishes sooner in parts that run at the same time: "Long renders
 
 - `out/sims/film.mp4`, `sims/dist/film.html` (the same film without sound, plays offline and loops), and one still for a cover.
 - A smaller copy when it will be mailed or put in slides: `ffmpeg -i film.mp4 -c:v libx264 -crf 26 -c:a copy film-small.mp4` brings about 75 MB down to 23 MB.
-- In a few lines: what the film shows, the choices made for the user, which numbers are examples, and what was not checked. Sound is measured here, not heard, so say that.
+- In a few lines what [SKILL.md](../../SKILL.md) asks for.

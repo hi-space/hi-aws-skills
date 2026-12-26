@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/physical-world.js
+ * concept-film, place engine · core/runtime/physical-world.js
  * A lit three.js world drawn onto the stage: filmic tone mapping, one motivated sun with soft shadows, reflections
  * from a procedural environment (no image files), materials with grain, large type, and a paper-tear transition.
  *

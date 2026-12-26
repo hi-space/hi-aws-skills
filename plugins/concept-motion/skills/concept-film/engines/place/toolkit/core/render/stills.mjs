@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * explainer-film · core/render/stills.mjs
+ * concept-film, place engine · core/render/stills.mjs
  * Single frames at chosen times, and one contact sheet with all of them. This is how to look at a film while making it.
  */
 

@@ -1,4 +1,4 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: only the runtimes this toolkit has; Lottie setup removed. See ../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: only the runtimes this toolkit has; Lottie setup removed. See ../UPSTREAM.md. -->
 
 # Animation runtimes
 

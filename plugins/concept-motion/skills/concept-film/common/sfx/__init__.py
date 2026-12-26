@@ -1,7 +1,10 @@
 """Procedural sound design for motion graphics. Pure Python stdlib, 48 kHz stereo.
 
-    python3 -m sfx sims/film/cues.py       render a cue sheet to WAV
-    python3 -m sfx --list                  list the sound generators
+    python3 -m sfx <cues.py>    render a cue sheet to WAV
+    python3 -m sfx --list       list the sound generators
+
+From claude-motion (MIT, see LICENSE in this folder); __main__.py and mix.py are changed.
+The scene and sim engines share it, and every film folder gets a copy.
 """
 
 import sys

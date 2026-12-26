@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-explainer-film · core/render/images.py
+concept-film, place engine · core/render/images.py
 Image work for the renderer: frame statistics, posters, looping previews and contact sheets (NumPy and Pillow).
 """
 

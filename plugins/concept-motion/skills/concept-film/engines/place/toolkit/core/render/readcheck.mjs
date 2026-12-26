@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * explainer-film · core/render/readcheck.mjs
+ * concept-film, place engine · core/render/readcheck.mjs
  * The layout check. At several moments of the film it looks for text that leaves the frame, text that covers other
  * text, an empty or frozen picture, script and shader errors, missing files, and requests to the internet.
  */

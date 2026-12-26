@@ -1,4 +1,4 @@
-"""Offline checks for the sim-film skill: no browser, no network, no install."""
+"""Offline checks for the sim engine of concept-film: no browser, no network, no install."""
 
 import importlib.util
 import json
@@ -10,12 +10,14 @@ from pathlib import Path
 
 import pytest
 
-SKILL = Path(__file__).resolve().parents[1] / "skills" / "sim-film"
+WHOLE = Path(__file__).resolve().parents[1] / "skills" / "concept-film"  # the skill
+SHARED = WHOLE / "common"
+SKILL = WHOLE / "engines" / "sim"  # the engine
 TOOLKIT = SKILL / "toolkit"
 EXAMPLE = SKILL / "examples" / "sim-to-real"
 STARTER = SKILL / "starter"
-DOCS = [SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))]
-CODE = [p for p in SKILL.rglob("*") if p.is_file() and p.suffix in {".js", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".css", ".json"} and "__pycache__" not in p.parts]
+DOCS = [SKILL / "GUIDE.md", *sorted((SKILL / "references").glob("*.md"))]
+CODE = [p for p in [*SKILL.rglob("*"), *SHARED.rglob("*")] if p.is_file() and p.suffix in {".js", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".css", ".json"} and "__pycache__" not in p.parts]
 
 node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 ffmpeg = pytest.mark.skipif(not (shutil.which("node") and shutil.which("ffmpeg")), reason="needs node and ffmpeg")
@@ -35,7 +37,7 @@ def test_links_in_the_documents_exist():
 
 def test_files_named_in_the_documents_exist():
     """Every script, kit file and example the documents name is really there."""
-    roots = [SKILL, TOOLKIT, TOOLKIT / "sims", SKILL / "examples", SKILL / "toolkit-remotion", SKILL / "references"]
+    roots = [SKILL, SHARED, TOOLKIT, TOOLKIT / "sims", SKILL / "examples", SKILL / "toolkit-remotion", SKILL / "references"]
     pattern = re.compile(r"`(?:\$S/)?((?:[\w-]+/)+[\w.-]+\.(?:mjs|cjs|js|py|md|tsx?|json))`")
     named = {(d.name, m) for d in DOCS for m in pattern.findall(d.read_text(encoding="utf-8"))}
     assert named
@@ -98,8 +100,8 @@ def test_a_film_starts_from_the_empty_stage(tmp_path):
 
 
 def test_the_plan_is_empty_and_names_no_example():
-    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    plan = skill[skill.index("## Plan the film"):skill.index("## Build it")]
+    skill = (SKILL / "GUIDE.md").read_text(encoding="utf-8")
+    plan = skill[skill.index("## What this style adds to the plan"):skill.index("## Build it")]
     assert not re.search(r"sim-to-real|main\.js|441", plan)
     rows = [r for r in (STARTER / "plan.md").read_text(encoding="utf-8").splitlines() if r.startswith("|") and "---" not in r and "This film" not in r]
     assert len(rows) >= 14 and all(r.endswith("| |") for r in rows)
@@ -146,13 +148,13 @@ def test_example_timeline_fits_the_film():
 
 
 def test_example_sounds_fall_inside_the_film():
-    sys.path.insert(0, str(TOOLKIT))
+    sys.path.insert(0, str(SHARED))
     try:
         spec = importlib.util.spec_from_file_location("sim_to_real_cues", EXAMPLE / "cues.py")
         cues = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cues)
     finally:
-        sys.path.remove(str(TOOLKIT))
+        sys.path.remove(str(SHARED))
     for name in ("blip", "chime", "click", "impact", "pop", "riser", "whoosh"):
         setattr(cues, name, lambda *a, **k: [0.0])
     cues.pad = lambda *a, **k: ([0.0], [0.0])
@@ -180,7 +182,7 @@ def test_sound_engine_reaches_its_target(tmp_path):
         "TIMELINE = str(HERE / 'timeline.json')\nOUT = str(HERE / 'film.wav')\nTARGET_LUFS = -16.0\n"
         "def score(mix, tl):\n    mix.put_stereo(0, *pad(2.0, [(0, [220.0, 330.0])]), gain=0.1)\n    mix.put(tl['hit'], pop(300, 120), 0.2)\n"
     )
-    run = subprocess.run([sys.executable, "-m", "sfx", str(tmp_path / "cues.py")], cwd=TOOLKIT, capture_output=True, text=True, env={"PYTHONDONTWRITEBYTECODE": "1", "PATH": "/usr/bin:/bin"})
+    run = subprocess.run([sys.executable, "-m", "sfx", str(tmp_path / "cues.py")], cwd=SHARED, capture_output=True, text=True, env={"PYTHONDONTWRITEBYTECODE": "1", "PATH": "/usr/bin:/bin"})
     assert run.returncode == 0, run.stderr
     lufs = float(re.search(r"(-?[\d.]+) LUFS", run.stdout).group(1))
     assert abs(lufs + 16) <= 0.6 and (tmp_path / "film.wav").stat().st_size > 300_000
@@ -259,11 +261,11 @@ def test_the_remotion_part_says_how_its_colours_are_read():
 
 def test_no_claude_icon_or_its_colours_are_left():
     look = re.compile(r"\bSpark\b|sparkDock|d97757|cc785c|c96442|e08a6d|f0eee6|217, ?119, ?87|\bcoral\b|\bcream\b", re.I)
-    hits = [(str(f.relative_to(SKILL)), m.group(0)) for f in [*CODE, *DOCS] if f.name != "package-lock.json" for m in look.finditer(f.read_text(encoding="utf-8"))]
+    hits = [(str(f.relative_to(WHOLE)), m.group(0)) for f in [*CODE, *DOCS] if f.name != "package-lock.json" for m in look.finditer(f.read_text(encoding="utf-8"))]
     assert not hits
 
 
 def test_nothing_listens_uploads_or_sells():
     banned = re.compile(r"\.listen\((?!\.apply)|createServer|elevenlabs|openspeaker|posthog|@whaleyxbt|x\.com/", re.I)
-    hits = [(str(f.relative_to(SKILL)), m.group(0)) for f in [*CODE, *DOCS] if f.name != "package-lock.json" for m in banned.finditer(f.read_text(encoding="utf-8"))]
+    hits = [(str(f.relative_to(WHOLE)), m.group(0)) for f in [*CODE, *DOCS] if f.name != "package-lock.json" for m in banned.finditer(f.read_text(encoding="utf-8"))]
     assert not hits

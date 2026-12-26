@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/render/browser.mjs
+ * concept-film, place engine · core/render/browser.mjs
  * Starts a headless Chrome-family browser and opens film pages in it.
  */
 

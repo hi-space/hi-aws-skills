@@ -1,4 +1,4 @@
-"""Checks for the scene-film skill. Offline, no browser: python3 -m pytest tests/test_scene_film.py -q"""
+"""Checks for the scene engine of concept-film. Offline, no browser: python3 -m pytest tests/test_scene_engine.py -q"""
 
 import json
 import re
@@ -11,9 +11,11 @@ from pathlib import Path
 import pytest
 
 PLUGIN = Path(__file__).resolve().parents[1]
-SKILL = PLUGIN / "skills/scene-film"
+WHOLE = PLUGIN / "skills/concept-film"  # the skill
+SHARED = WHOLE / "common"
+SKILL = WHOLE / "engines/scene"  # the engine
 REFS = sorted((SKILL / "references").rglob("*.md"))
-GUIDES = [SKILL / "SKILL.md", *REFS]  # what an agent follows; UPSTREAM.md only records history
+GUIDES = [WHOLE / "SKILL.md", SKILL / "GUIDE.md", *REFS]  # what an agent follows; UPSTREAM.md only records history
 COMMON, STARTER, EXAMPLE = SKILL / "toolkit/common", SKILL / "toolkit/starter", SKILL / "examples/sim-to-real"
 
 ROWS = {
@@ -46,7 +48,7 @@ def table(text):
 
 # ---------------------------------------------------------------- the plan
 def test_the_skill_states_the_contract_and_its_rows():
-    text = read(SKILL / "SKILL.md")
+    text = read(WHOLE / "SKILL.md")
     assert CONTRACT in text
     rows = table(text)
     assert {name: rows.get(name) for name in ROWS} == ROWS
@@ -88,7 +90,7 @@ def test_every_path_the_guides_name_exists():
     generated = ("assets/vendor/", "assets/audio/", "renders/", ".hyperframes/")
     written = {"STORYLINES.md", "REVIEW.md", "frame.md", "design.md", "DESIGN.md"}
     missing = []
-    for guide in GUIDES:
+    for guide in GUIDES[1:]:  # SKILL.md also names files of the other engines' films
         text = read(guide)
         links = re.findall(r"\]\(([^)#]+?)(?:#[^)]*)?\)", text)
         spans = [s for s in re.findall(r"`([^`\n]+)`", text) if re.fullmatch(r"[\w./-]+\.(md|js|mjs|py|html|json|woff2)", s)]
@@ -96,7 +98,7 @@ def test_every_path_the_guides_name_exists():
             name = name.removeprefix("./")
             if "://" in name or name in written or name.startswith((*generated, ".", "vendor/")):
                 continue
-            homes = [guide.parent, SKILL, SKILL / "references", SKILL / "scripts", *films, *(f / "assets" for f in films), *(f / "compositions" for f in films)]
+            homes = [guide.parent, WHOLE, SKILL, SKILL / "references", SKILL / "scripts", *films, *(f / "assets" for f in films), *(f / "compositions" for f in films)]
             if name == "tools/hf.mjs":
                 homes, name = [SKILL], "scripts/hf.mjs"  # new-film.mjs copies it there
             if not any((home / name).exists() for home in homes):
@@ -109,12 +111,12 @@ def test_guides_that_come_from_upstream_say_so_in_the_first_line():
         first = read(guide).splitlines()[0]
         assert first.startswith("<!--") and "HyperFrames v0.10.70 (Apache-2.0)" in first and "UPSTREAM.md" in first, guide.name
     assert "Apache License" in read(SKILL / "LICENSE.upstream")
-    assert "MIT License" in read(COMMON / "sfx/LICENSE")
+    assert "MIT License" in read(SHARED / "sfx/LICENSE")
 
 
 @needs_node
 def test_the_sheet_of_the_finished_film_reaches_its_end():
-    longest = int(re.search(r"\| Format \|.*? to (\d+) s \|", read(SKILL / "SKILL.md"))[1])
+    longest = int(re.search(r"\| Format \|.*? to (\d+) s\b", read(SKILL / "GUIDE.md"))[1])
     every, across, down = map(int, re.search(r"fps=1/(\d+),scale=\S+?,tile=(\d+)x(\d+)", read(SKILL / "references/review.md")).groups())
     assert every * across * down >= longest, "the last seconds of a long film would not be on the sheet"
 
@@ -144,7 +146,7 @@ def test_nothing_asks_for_an_account_or_sends_anything():
 
 
 def test_no_borrowed_sound_and_no_library_is_in_the_folder():
-    names = [p.name.lower() for p in SKILL.rglob("*") if p.is_file()]
+    names = [p.name.lower() for p in WHOLE.rglob("*") if p.is_file()]
     assert not [n for n in names if n.endswith((".mp3", ".wav", ".m4a", ".ogg", ".mp4")) or "gsap" in n or n == "three.min.js"]
     for path in SKILL.rglob("*"):
         if path.is_file() and path.suffix in {".md", ".js", ".mjs", ".py", ".html", ".json"} and path.name != "UPSTREAM.md":
@@ -165,7 +167,7 @@ def test_new_film_makes_a_complete_folder(tmp_path, flag):
     film = tmp_path / "a film"
     done = node(SKILL / "scripts/new-film.mjs", film, "--no-install", *([flag] if flag else []))
     assert done.returncode == 0, done.stderr
-    for name in ("index.html", "cues.py", "SPEC.md", ".gitignore", "package-lock.json", "tools/hf.mjs", "tools/vendor.mjs", "assets/world.js", "assets/stage.js", "assets/fonts/PretendardVariable.woff2", "assets/fonts/Pretendard-OFL.txt", "sfx/LICENSE"):
+    for name in ("index.html", "cues.py", "SPEC.md", ".gitignore", "package-lock.json", "tools/hf.mjs", "tools/vendor.mjs", "assets/world.js", "assets/stage.js", "assets/fonts/PretendardVariable.woff2", "assets/fonts/Pretendard-OFL.txt", "sfx/LICENSE", "sfx/synth.py"):
         assert (film / name).is_file(), name
     assert not (film / "node_modules").exists() and "npm ci" in done.stdout
 
@@ -188,8 +190,9 @@ def test_new_film_refuses_what_it_should(tmp_path):
     full = node(SKILL / "scripts/new-film.mjs", tmp_path, "--no-install")
     assert full.returncode == 2 and "not empty" in full.stderr and "notes.txt" in full.stderr
     assert [p.name for p in tmp_path.iterdir()] == ["notes.txt"]
-    inside = node(SKILL / "scripts/new-film.mjs", SKILL / "my-film", "--no-install")
-    assert inside.returncode == 2 and not (SKILL / "my-film").exists()
+    for place in (SKILL, WHOLE):
+        inside = node(SKILL / "scripts/new-film.mjs", place / "my-film", "--no-install")
+        assert inside.returncode == 2 and not (place / "my-film").exists()
     assert node(SKILL / "scripts/new-film.mjs").returncode == 2
     assert node(SKILL / "scripts/new-film.mjs", tmp_path / "x", "--instal").returncode == 2
 
@@ -266,6 +269,7 @@ def test_cue_sheets_place_their_sounds_inside_the_film(tmp_path, film):
     """Runs the cue sheet with a mixer that only takes notes, so a 40 s film takes no time."""
     for part in (COMMON, film):
         shutil.copytree(part, tmp_path / "film", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(SHARED / "sfx", tmp_path / "film/sfx", ignore=shutil.ignore_patterns("__pycache__"))
     script = """
 import json, sys
 sys.path.insert(0, ".")
@@ -290,7 +294,7 @@ print(json.dumps([tl["duration"], notes.beds, notes.times]))
 
 
 def test_the_sound_engine_writes_a_finished_wav(tmp_path):
-    shutil.copytree(COMMON / "sfx", tmp_path / "sfx", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(SHARED / "sfx", tmp_path / "sfx", ignore=shutil.ignore_patterns("__pycache__"))
     (tmp_path / "cues.py").write_text("from sfx.synth import blip, pad\nDURATION = 1.0\nTARGET_LUFS = -20.0\ndef score(mix, tl):\n    mix.put_stereo(0, *pad(1.0, [(0, [220.0, 330.0])]), gain=0.1)\n    mix.put(0.5, blip(440), 0.2)\n")
     done = subprocess.run([sys.executable, "-B", "-m", "sfx", "cues.py"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr

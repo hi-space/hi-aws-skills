@@ -1,4 +1,4 @@
-"""Tests for the explainer-film skill. Offline, no browser, nothing installed: node, python, ffmpeg and loopback HTTP."""
+"""Tests for the place engine of concept-film. Offline, no browser, nothing installed: node, python, ffmpeg and loopback HTTP."""
 
 import ast
 import http.client
@@ -13,13 +13,14 @@ from pathlib import Path
 import pytest
 
 PLUGIN = Path(__file__).resolve().parents[1]
-SKILL = PLUGIN / "skills" / "explainer-film"
+WHOLE = PLUGIN / "skills" / "concept-film"  # the skill
+SKILL = WHOLE / "engines" / "place"  # the engine
 TOOLKIT = SKILL / "toolkit"
 CORE = TOOLKIT / "core"
 GENERATED = {"node_modules", "__pycache__", "out"}
-FILES = [p for p in sorted(SKILL.rglob("*")) if p.is_file() and not GENERATED & set(p.parts)]
+FILES = [p for p in [WHOLE / "SKILL.md", *sorted(SKILL.rglob("*"))] if p.is_file() and not GENERATED & set(p.parts)]
 TEXTS = {p: p.read_text(encoding="utf-8") for p in FILES if p.suffix in {".md", ".html", ".js", ".mjs", ".py", ".json", ".txt"}}
-DOCS = [SKILL / "SKILL.md", *sorted((SKILL / "references").glob("*.md"))]
+DOCS = [SKILL / "GUIDE.md", *sorted((SKILL / "references").glob("*.md"))]
 SCRIPTS = [p for p in FILES if p.suffix in {".js", ".mjs"}]
 PAGES = [p for p in FILES if p.suffix == ".html"]
 
@@ -164,15 +165,8 @@ console.log(JSON.stringify(refused));
 
 # ---------- the documents ----------
 
-def test_frontmatter():
-    _, head, body = TEXTS[SKILL / "SKILL.md"].split("---", 2)
-    meta = dict(line.split(": ", 1) for line in head.strip().splitlines())
-    assert set(meta) == {"name", "description"} and meta["name"] == SKILL.name
-    description = meta["description"]
-    assert description.startswith("Use when ") and len(description) <= 1024 and ": " not in description
-    assert "Not for" in description and "scene-film" in description and "sim-film" in description
-    assert re.search(r"Korean triggers - .*단면으로 보여줘.*세로 영상.*\.$", description)
-    assert len(body.split()) < 1600, "long explanations belong in references/"
+def test_the_guide_stays_short():
+    assert len(TEXTS[SKILL / "GUIDE.md"].split()) < 1400, "long explanations belong in references/"
 
 
 ROWS = {
@@ -192,7 +186,7 @@ CONTRACT = (
 
 
 def test_the_plan_is_a_technical_explanation():
-    for file in (SKILL / "SKILL.md", TOOLKIT / "film" / "plan.md"):
+    for file in (WHOLE / "SKILL.md", TOOLKIT / "film" / "plan.md"):
         assert CONTRACT in TEXTS[file]
         for row, what in ROWS.items():
             assert f"| {row} | {what} |" in TEXTS[file], f"{file.name}: {row}"
@@ -221,6 +215,7 @@ def test_files_named_in_the_documents_exist():
         for code in code_in(doc):
             for path in re.findall(r"(?<![\w/.])(?:\$S)?/?((?:core|styles|film|examples|references|scripts|toolkit|assets)/[\w./-]*[\w-])", code):
                 named += 1
+                path = path.replace("assets/fonts/", "../../common/fonts/")  # new-film.mjs copies the font there
                 missing += [] if any((root / path).exists() for root in (SKILL, TOOLKIT)) else [(doc.name, path)]
     assert named > 25 and not missing, missing
 
@@ -255,7 +250,7 @@ def test_options_in_the_documents_exist():
 # ---------- what must not travel with the skill ----------
 
 def hits(pattern, files=None):
-    return [(str(p.relative_to(SKILL)), m[0]) for p in files or TEXTS for m in re.finditer(pattern, TEXTS[p], re.I) if p.name != "package-lock.json"]
+    return [(p.relative_to(WHOLE).as_posix().removeprefix("engines/place/"), m[0]) for p in files or TEXTS for m in re.finditer(pattern, TEXTS[p], re.I) if p.name != "package-lock.json"]
 
 
 def test_no_paid_services_channels_or_referral_links():
@@ -316,7 +311,7 @@ def new_film(*args):
 
 @pytest.mark.parametrize("start", ["starter", *sorted(p.name for p in (SKILL / "examples").iterdir() if p.is_dir())])
 def test_new_film_makes_a_complete_folder(tmp_path, start):
-    before = {p: p.stat().st_mtime_ns for p in SKILL.rglob("*")}
+    before = {p: p.stat().st_mtime_ns for p in WHOLE.rglob("*")}
     film = tmp_path / "새 영상"
     run = new_film(film, "--no-install", *([] if start == "starter" else ["--from", start]))
     assert run.returncode == 0, run.stderr
@@ -326,11 +321,11 @@ def test_new_film_makes_a_complete_folder(tmp_path, start):
     wanted = {
         **{p.relative_to(TOOLKIT).as_posix(): p for p in FILES if TOOLKIT in p.parents and TOOLKIT / "film" not in p.parents},
         **{"film/" + p.relative_to(source).as_posix(): p for p in FILES if source in p.parents},
-        **{"assets/fonts/" + p.name: p for p in (SKILL / "assets" / "fonts").iterdir()},
+        **{"assets/fonts/" + p.name: p for p in (WHOLE / "common" / "fonts").iterdir()},
     }
     assert set(made) == set(wanted)
     assert all(made[name].read_bytes() == wanted[name].read_bytes() for name in made)
-    assert {p: p.stat().st_mtime_ns for p in SKILL.rglob("*")} == before, "the skill folder was written to"
+    assert {p: p.stat().st_mtime_ns for p in WHOLE.rglob("*")} == before, "the skill folder was written to"
 
 
 def test_new_film_refuses_bad_calls(tmp_path):
@@ -458,7 +453,7 @@ def test_help_says_where_the_text_goes(script, option):
     text = TEXTS[CORE / script]
     assert option in text or f'"{option[2:]}"' in text
     assert "to Microsoft" in text and re.search(r"only after\s+the user has\s+agreed", text)
-    for doc in (SKILL / "SKILL.md", SKILL / "references" / "sound-and-voice.md"):
+    for doc in (SKILL / "GUIDE.md", SKILL / "references" / "sound-and-voice.md"):
         assert "Microsoft's speech service" in TEXTS[doc] and "only after they" in TEXTS[doc]
 
 

@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/primitives.js
+ * concept-film, place engine · core/runtime/primitives.js
  * 2D parts for the stage canvas: paper, grids, highlighter, stamp, window frame, charts, a world map with routes and
  * pins, isometric blocks, and flow arrows.
  */

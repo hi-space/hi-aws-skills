@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/shaders.js
+ * concept-film, place engine · core/runtime/shaders.js
  * A full-screen fragment shader behind the stage, driven by the film time.
  */
 

@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/cinema-fx.js
+ * concept-film, place engine · core/runtime/cinema-fx.js
  * 2D effects for the stage canvas: a camera that pushes in and kicks on cuts, spotlight backdrop, dust in the light,
  * a frosted card, a pipe with moving packets, and an exposure flash.
  */

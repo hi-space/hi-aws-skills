@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * explainer-film · core/render/render-video.mjs
+ * concept-film, place engine · core/render/render-video.mjs
  * Draws a film frame by frame in the headless browser and encodes it as H.264, with an optional poster frame and
  * looping preview. Every frame is seeked to by its own time, so a slow computer gives the same film.
  */

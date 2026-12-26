@@ -1,7 +1,7 @@
 {
   "name": "concept-motion",
-  "description": "Use when the user wants to show in an animated film how a technology or a system works. Three skills: scene-film explains it step by step in designed scenes (the default for a bare request), sim-film runs it as one continuous simulation of many moving things or one 3D object, explainer-film shows realistic places and machines with cutaways, horizontal and vertical. Films are drawn by code on this computer, with on-screen captions and synthesised sound; no accounts, no uploads. Not for a diagram whose parts appear one by one (motion-diagram), a still figure (svg-figure) or a recording of a web UI (demo-video-recorder). Korean triggers: 애니메이션으로 설명해줘, 개념 설명 영상, 원리 설명 영상, 시뮬레이션으로 보여줘, 3D로 설명해줘, 단면도 영상, 쇼츠로 설명해줘.",
-  "version": "1.0.0",
+  "description": "Use when the user wants a film (mp4) that shows how a technology, a system or a machine works. One skill, concept-film, plans the explanation and picks one of three styles from the subject: designed scenes step by step (the default), one running simulation of many moving things or one 3D object, or realistic places and machines with cutaways; horizontal or vertical. Films are drawn by code on this computer, with on-screen captions and synthesised sound; no accounts, no uploads. Also changes and re-renders film folders made with version 1. Not for one diagram whose parts appear in turn, or a gif or svg (motion-diagram), a still figure (svg-figure) or a recording of a web UI (demo-video-recorder). Korean triggers: 애니메이션으로 설명해줘, 개념 설명 영상, 원리 설명 영상, 시뮬레이션으로 보여줘, 3D로 설명해줘, 단면도 영상, 쇼츠로 설명해줘.",
+  "version": "2.0.0",
   "author": {
     "name": "hi-space"
   },

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-explainer-film · core/audio/synth_audio.py
+concept-film, place engine · core/audio/synth_audio.py
 Every sound of a film, computed with NumPy and SciPy: 14 sound effects and 6 music beds, 48 kHz stereo. No sample files.
 """
 

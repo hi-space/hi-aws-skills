@@ -1,16 +1,18 @@
 # Upstream
 
+> Until plugin version 1.0.0 this folder was the skill `explainer-film`. In 2.0.0 its `SKILL.md` became `GUIDE.md`, and what is the same for every style moved to the `SKILL.md` of concept-film. The font moved to `../../common/fonts/`. Its own sound code stays in `toolkit/core/audio/`: it comes from another project than `../../common/sfx/`. Where this file says `SKILL.md`, it means both.
+
 - Source: https://github.com/doorlessai/explainer-video (folders `core`, `styles` and `skills/explainer-video`)
 - Forked at: commit 1dbcafc140e554b4c12c551e37104a5e0a74bcdd (2026-12-25, v4.0.0)
 - Licence: MIT, full text in `LICENSE.upstream`
-- Font: Pretendard 1.3.9 (SIL Open Font License 1.1), unchanged, licence text in `assets/fonts/Pretendard-OFL.txt`
+- Font: Pretendard 1.3.9 (SIL Open Font License 1.1), unchanged, licence text in `../../common/fonts/Pretendard-OFL.txt`
 - three.js 0.170.0 (MIT) and playwright-core 1.65.2 (Apache-2.0) are not copied. A film folder installs them from npm at these exact versions.
 
 Upstream changes are not merged automatically.
 
 ## Added
 
-- `SKILL.md` "Plan the film" and `toolkit/film/plan.md`: the eight rows of a technical explanation, decided before any code. `scene-film` and `sim-film` use the same rows.
+- `SKILL.md` "Plan the film" and `toolkit/film/plan.md`: the eight rows of a technical explanation, decided before any code. The scene and sim engines use the same rows.
 - `scripts/new-film.mjs`: makes a self-contained film folder. Upstream wrote films into its own repository.
 - `toolkit/film/`: two gears at work, 5 s, as a working start.
 - `toolkit/core/runtime/kit.js`: machines from boxes, shafts, bolts, castings and hoses, merged by material, with outlines, keyframes and a box that falls and settles. Taken from the 40 s example and made general. Parts are built from their section or outline and can be sawn open, with hatched faces and a cover that comes off (`turned`, `prism`, `hatch`); `stream` is what runs through them.

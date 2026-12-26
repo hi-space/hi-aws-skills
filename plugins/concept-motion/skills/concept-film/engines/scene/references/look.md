@@ -1,4 +1,4 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: presets, website capture and Figma are removed. See ../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: presets, website capture and Figma are removed. See ../UPSTREAM.md. -->
 
 # The look
 

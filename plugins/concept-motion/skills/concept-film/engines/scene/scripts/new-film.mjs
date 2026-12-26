@@ -2,7 +2,7 @@
 // Starts a film folder: the starter film (or the example film), the 3D stage, the sound engine, the
 // font and the pinned libraries. Everything is written into the new folder, nothing into this skill.
 //
-//   node scripts/new-film.mjs <dir> [--example] [--no-install]
+//   node engines/scene/scripts/new-film.mjs <dir> [--example] [--no-install]
 //
 // Exit codes: 0 done, 1 a step failed, 2 wrong arguments or a folder that already has files.
 // Node standard library only. The one network step is `npm ci` for gsap and three.
@@ -12,7 +12,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pickNode } from "./hf.mjs";
 
-const skill = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
+const engine = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
+const skill = join(engine, "..", ".."); // concept-film: common/ holds what the engines share
 const USAGE = `Usage: node scripts/new-film.mjs <dir> [--example] [--no-install]
   --example      start from examples/sim-to-real (40 s) instead of the short starter film
   --no-install   write the files but skip the network step`;
@@ -50,10 +51,11 @@ if (real === skill || real.startsWith(skill + sep)) stop("the film folder cannot
 mkdirSync(film, { recursive: true });
 const skip = (source) => !/(^|[\\/])(__pycache__|\.DS_Store|node_modules)$/.test(source);
 for (const part of [join("toolkit", "common"), flags.includes("--example") ? join("examples", "sim-to-real") : join("toolkit", "starter")])
-  cpSync(join(skill, part), film, { recursive: true, filter: skip });
+  cpSync(join(engine, part), film, { recursive: true, filter: skip });
 renameSync(join(film, "gitignore"), join(film, ".gitignore"));
-cpSync(join(skill, "assets", "fonts"), join(film, "assets", "fonts"), { recursive: true, filter: skip });
-copyFileSync(join(skill, "scripts", "hf.mjs"), join(film, "tools", "hf.mjs"));
+cpSync(join(skill, "common", "fonts"), join(film, "assets", "fonts"), { recursive: true, filter: skip });
+cpSync(join(skill, "common", "sfx"), join(film, "sfx"), { recursive: true, filter: skip });
+copyFileSync(join(engine, "scripts", "hf.mjs"), join(film, "tools", "hf.mjs"));
 console.log(`Film folder: ${film}`);
 
 const libraries = `npm ${INSTALL.join(" ")} && node tools/vendor.mjs`;

@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/env.mjs
+ * concept-film, place engine · core/env.mjs
  * Where the film folder is, which local programs are there, and how the command line is read.
  */
 

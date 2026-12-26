@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/kit.js
+ * concept-film, place engine · core/runtime/kit.js
  * Modelling kit: build a machine from a few primitives, merge the parts that share a material, and dress the same
  * geometry as solid enamel, as a wireframe twin, or as both.
  *

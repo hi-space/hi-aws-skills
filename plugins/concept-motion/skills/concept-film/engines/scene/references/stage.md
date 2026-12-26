@@ -1,4 +1,4 @@
-<!-- Based on path-tracing.md of HyperFrames v0.10.70 (Apache-2.0), rewritten for scene-film's own stage: averaged exposures instead of a path tracer. See ../UPSTREAM.md. -->
+<!-- Based on path-tracing.md of HyperFrames v0.10.70 (Apache-2.0), rewritten for the scene engine's own stage: averaged exposures instead of a path tracer. See ../UPSTREAM.md. -->
 
 # The 3D stage
 

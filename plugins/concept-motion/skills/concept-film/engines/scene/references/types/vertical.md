@@ -1,8 +1,8 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: caption and talking-head parts removed. See ../../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: caption and talking-head parts removed. See ../../UPSTREAM.md. -->
 
 # Vertical film (9:16)
 
-Made at 1080×1920 when the request or the platform says vertical. A landscape film is not squeezed into it but recomposed. For one film in both formats use `explainer-film`.
+Made at 1080×1920 when the request or the platform says vertical. A landscape film is not squeezed into it but recomposed. For one film in both formats use the place engine (`SKILL.md`, "Pick the style").
 
 ## The platform's own UI
 

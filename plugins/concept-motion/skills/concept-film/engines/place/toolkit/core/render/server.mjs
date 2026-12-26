@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/render/server.mjs
+ * concept-film, place engine · core/render/server.mjs
  * The small file server the headless browser loads a film from. It runs for one job, answers only on a loopback
  * address, and serves only the film folder, plus one more folder when the film page is kept somewhere else.
  */

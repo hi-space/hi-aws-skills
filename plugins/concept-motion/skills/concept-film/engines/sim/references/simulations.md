@@ -49,7 +49,7 @@ node sims/capture.mjs film --crf 17 --out out/sims/film-silent.mp4
 | `--music-start 0 --no-sync` | use the audio as it is, for a sound bed made for this film |
 | `--lufs -21` | loudness of audio added with `--music` |
 
-Sound from a cue sheet is already mastered: add it with the plain ffmpeg line in SKILL.md, not with `--music`, which would level it again.
+Sound from a cue sheet is already mastered: add it with the plain ffmpeg line in GUIDE.md, not with `--music`, which would level it again.
 
 A config passed with `--config` is trusted input and may contain HTML. From a URL the page only accepts `title`, `accent`, `seed`, `theme`, `duration` and `nodirector`; `?config=` is ignored. `npm run test:sims` checks that.
 

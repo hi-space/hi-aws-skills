@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/sketch-fx.js
+ * concept-film, place engine · core/runtime/sketch-fx.js
  * Hand-made looks for the stage canvas: chalk and marker strokes, a simple drawn figure, watercolour, paper cut-outs,
  * halftone dots, and photo cards with yarn and pins.
  */

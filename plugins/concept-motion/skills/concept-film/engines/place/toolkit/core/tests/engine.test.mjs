@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/tests/engine.test.mjs
+ * concept-film, place engine · core/tests/engine.test.mjs
  * Checks the parts of the engine that work without a browser. Run: npm test
  * Offline: where a test needs a voice, a stand-in for `say` or for edge-tts plays it.
  */

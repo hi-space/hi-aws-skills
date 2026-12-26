@@ -1,4 +1,4 @@
-<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for scene-film: the explanation is checked first; Studio and storyboard parts removed. See ../UPSTREAM.md. -->
+<!-- Modified from HyperFrames v0.10.70 (Apache-2.0) for the scene engine: the explanation is checked first; Studio and storyboard parts removed. See ../UPSTREAM.md. -->
 
 # Review
 

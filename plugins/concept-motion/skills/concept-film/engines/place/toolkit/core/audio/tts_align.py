@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-explainer-film · core/audio/tts_align.py
+concept-film, place engine · core/audio/tts_align.py
 Reads the narration aloud and writes its captions (.srt).
 
 - Default: the voice of macOS (`say`). Nothing leaves the computer.

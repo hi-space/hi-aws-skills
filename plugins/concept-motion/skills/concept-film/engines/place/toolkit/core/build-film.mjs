@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * explainer-film · core/build-film.mjs
+ * concept-film, place engine · core/build-film.mjs
  * Makes the finished film: checks the layout, mixes the sound, adds a voice when one is asked for, draws every frame
  * and writes the .mp4. The film page supplies the length, the sound events, the music bed and the narration.
  */

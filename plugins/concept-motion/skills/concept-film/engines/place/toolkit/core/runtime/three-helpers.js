@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/three-helpers.js
+ * concept-film, place engine · core/runtime/three-helpers.js
  * A three.js layer behind the stage canvas (studio reflections, three lights, resize with the aspect), and a laptop
  * and a phone whose screens are live canvases.
  */

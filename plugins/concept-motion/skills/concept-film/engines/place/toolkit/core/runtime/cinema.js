@@ -1,5 +1,5 @@
 /**
- * explainer-film · core/runtime/cinema.js
+ * concept-film, place engine · core/runtime/cinema.js
  * Ten caption looks (one or two balanced lines), cut transitions, a scene resolver, and picture grading
  * (vignette, letterbox, grain).
  */

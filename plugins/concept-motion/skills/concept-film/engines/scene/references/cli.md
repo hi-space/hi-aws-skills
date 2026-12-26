@@ -1,4 +1,4 @@
-<!-- Condensed from the hyperframes-cli skill of HyperFrames v0.10.70 (Apache-2.0) for scene-film: only the commands this workflow uses. See ../UPSTREAM.md. -->
+<!-- Condensed from the hyperframes-cli skill of HyperFrames v0.10.70 (Apache-2.0) for the scene engine: only the commands this workflow uses. See ../UPSTREAM.md. -->
 
 # Commands
 
@@ -65,6 +65,7 @@ node tools/hf.mjs render --quality delivery -o renders/<film>.mp4    # the final
 
 ## When something does not start
 
+- **npm says `ETARGET` or "No matching version found"**: the package list npm keeps on this computer is older than the CLI's dependencies. Fetch it once with `npx --yes --prefer-online hyperframes@0.10.70 --version` in the home folder, then run the command again. This also helps for a film folder that was made earlier.
 - **No FFmpeg or FFprobe**: install them with the system's package manager, or set `HYPERFRAMES_FFMPEG_PATH` and `HYPERFRAMES_FFPROBE_PATH` to the two files.
 - **Chrome ends at once inside a sandboxed agent on macOS**: the sandbox blocks it, not the film. Say so, deliver the checked film folder, and name the render command to run outside. Do not build a replacement renderer from image tools.
 - **"Composition has zero duration", or a wait of 45 s**: setup never finished. See "The frozen clock" in `stage.md`.
