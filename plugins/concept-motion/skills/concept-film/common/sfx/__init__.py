@@ -4,7 +4,7 @@
     python3 -m sfx --list       list the sound generators
 
 From claude-motion (MIT, see LICENSE in this folder); __main__.py and mix.py are changed.
-The scene and sim engines share it, and every film folder gets a copy.
+The hyperframes and claude-motion engines share it, and every film folder gets a copy.
 """
 
 import sys

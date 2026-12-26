@@ -7,7 +7,7 @@ description: Use when the user wants a film (mp4) that explains how a technology
 
 Explains how something works as a short film. The film is a folder of code that draws every frame from the time alone, so every render is the same. It is rendered on this computer: no generated footage, no account, no upload.
 
-There are three styles, and each has its own engine under `engines/`. Fill in the plan first, then pick the style from it, then follow the `GUIDE.md` of that engine from start to end. Read one guide, not all three.
+There are three engines under `engines/`, each named after the project it comes from, and each explains in its own way. Fill in the plan first, then pick the engine from it, then follow its `GUIDE.md` from start to end. Read one guide, not all three.
 
 **Is there a film folder already?** Then skip to "A film that exists".
 
@@ -38,22 +38,22 @@ The film's job is a technical explanation: afterwards a viewer can say how the t
 | Example | a work situation a practitioner would recognise |
 | Facts | every number and claim with its source, or marked on screen as an example |
 
-Look the subject up before filling it in: the user's material first, then official documentation, a standard or the paper. Names and figures from the user's project stay out of a public search. The guide says in which file of the film folder the plan is kept, and which rows its style adds.
+Look the subject up before filling it in: the user's material first, then official documentation, a standard or the paper. Names and figures from the user's project stay out of a public search. The guide says in which file of the film folder the plan is kept, and which rows its engine adds.
 
-## Pick the style
+## Pick the engine
 
 Read the rows "Why" and "What moves" and ask what the viewer has to see to believe the takeaway.
 
-| What has to be seen | Style | Guide |
+| What has to be seen | Engine | Guide |
 |---|---|---|
-| each step in a view of its own: requests, tokens, vectors, services, a training loop. **Also when nothing below clearly fits** | scenes | [engines/scene/GUIDE.md](engines/scene/GUIDE.md) |
-| many things at once that move by their own rules, so that the number or the pattern is the proof; one object the camera circles; or one system in two states in the same frame | simulation | [engines/sim/GUIDE.md](engines/sim/GUIDE.md) |
-| a real machine or place: its inside through a cutaway, its parts pulled apart, material or current followed through it | place | [engines/place/GUIDE.md](engines/place/GUIDE.md) |
+| each step in a view of its own: requests, tokens, vectors, services, a training loop. **Also when nothing below clearly fits** | `hyperframes`: step by step | [engines/hyperframes/GUIDE.md](engines/hyperframes/GUIDE.md) |
+| many things at once that move by their own rules, so that the number or the pattern is the proof; one object the camera circles; or one system in two states in the same frame | `claude-motion`: simulation | [engines/claude-motion/GUIDE.md](engines/claude-motion/GUIDE.md) |
+| a real machine or place: its inside through a cutaway, its parts pulled apart, material or current followed through it | `explainer-video`: cutaway | [engines/explainer-video/GUIDE.md](engines/explainer-video/GUIDE.md) |
 
-- A word of the user decides before the table does: 시뮬레이션 is a simulation, 단면, 분해 and 내부 구조 of a machine are a place. "3D" alone decides nothing, scenes are in 3D too.
-- **Vertical does not decide the style.** Scenes and places can both be made vertical; a simulation is laid out wide. Only when one film is wanted in both formats take the place engine, which draws both from one page.
+- A word of the user decides before the table does: the name of an engine is that engine, 시뮬레이션 is `claude-motion`, 단면, 분해 and 내부 구조 of a machine are `explainer-video`. "3D" alone decides nothing, `hyperframes` films are in 3D too.
+- **Vertical does not decide the engine.** `hyperframes` and `explainer-video` can both draw it; `claude-motion` is laid out wide. Only when one film is wanted in both formats take the explainer-video engine, which draws both from one page.
 - When two fit, take the one that proves "Why" with less on screen. Do not mix engines in one film.
-- Do not ask the user to choose. Say in the reply which style it is and why, in half a sentence.
+- Do not ask the user to choose. Say in the reply which engine it is and why, in half a sentence.
 
 ## Words on screen
 
@@ -83,14 +83,14 @@ A film folder is complete in itself: it holds its engine, font and sound, and is
 
 | The folder has | Engine | Its plan |
 |---|---|---|
-| `tools/hf.mjs` and `compositions/` | [scene](engines/scene/GUIDE.md) | `SPEC.md` |
-| `sims/capture.mjs` | [sim](engines/sim/GUIDE.md) | `sims/<film>/plan.md` |
-| `core/build-film.mjs` and `film/` | [place](engines/place/GUIDE.md) | `film/plan.md` |
+| `tools/hf.mjs` and `compositions/` | [hyperframes](engines/hyperframes/GUIDE.md) | `SPEC.md` |
+| `sims/capture.mjs` | [claude-motion](engines/claude-motion/GUIDE.md) | `sims/<film>/plan.md` |
+| `core/build-film.mjs` and `film/` | [explainer-video](engines/explainer-video/GUIDE.md) | `film/plan.md` |
 
-Read the plan and the commands of that guide, change only what was asked, look at stills of the change, run the checks, render again. Update the plan when the explanation changed. When packages are missing (`node_modules/`, or `assets/vendor/` in a scene film), the guide's `new-film.mjs` prints the install line; run that line in the folder. Do not copy newer engine files over an old film: the picture may change. One file is an exception, `tools/hf.mjs` of a scene film: it only starts commands, and the one in [engines/scene/scripts/](engines/scene/scripts/hf.mjs) checks many times faster.
+Read the plan and the commands of that guide, change only what was asked, look at stills of the change, run the checks, render again. Update the plan when the explanation changed. When packages are missing (`node_modules/`, or `assets/vendor/` in a `hyperframes` film), the guide's `new-film.mjs` prints the install line; run that line in the folder. Do not copy newer engine files over an old film: the picture may change. One file is an exception, `tools/hf.mjs` of a `hyperframes` film: it only starts commands, and the one in [engines/hyperframes/scripts/](engines/hyperframes/scripts/hf.mjs) checks many times faster.
 
 ## Hand over
 
 - The path of the mp4, and in one line what the film explains: the takeaway.
-- The choices made for the user, the style among them, the source of every number, and which ones are examples.
+- The choices made for the user, the engine among them, the source of every number, and which ones are examples.
 - What was not checked. The sound is measured here, not heard, so say that.

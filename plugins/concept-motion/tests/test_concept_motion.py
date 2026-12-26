@@ -15,7 +15,7 @@ import pytest
 PLUGIN = Path(__file__).resolve().parents[1]
 REPO = PLUGIN.parents[1]
 SKILL = PLUGIN / "skills/concept-film"
-ENGINES = {"scene": "tools/hf.mjs", "sim": "sims/capture.mjs", "place": "core/build-film.mjs"}  # and the file that tells its films apart
+ENGINES = {"hyperframes": "tools/hf.mjs", "claude-motion": "sims/capture.mjs", "explainer-video": "core/build-film.mjs"}  # and the file that tells its films apart
 OLD_SKILLS = ("scene-film", "sim-film", "explainer-film")  # 1.0.0
 TEXT = {".md", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".css", ".json", ".html", ".svg", ".txt", ".sh"}
 PRETENDARD = "9599f12fd42fc0bce1cd50b47a0c022e108d7aa64dd0d1bb0ed44f3282d900b4"
@@ -176,7 +176,7 @@ def test_no_media_that_bloats_the_plugin():
 def test_nothing_is_open_to_the_network():
     """The only places that may name an open address are the guard that closes it and the documents about it."""
     found = {f for f, _ in hits(r"0\.0\.0\.0|--host\b|\[::\]")}
-    assert found <= {"skills/concept-film/engines/sim/toolkit-remotion/scripts/loopback-only.cjs"}, found
+    assert found <= {"skills/concept-film/engines/claude-motion/toolkit-remotion/scripts/loopback-only.cjs"}, found
 
 
 # ---------------------------------------------------------------- the point of these films
@@ -189,7 +189,7 @@ def test_the_skill_plans_a_technical_explanation():
 
 # ---------------------------------------------------------------- the finished film
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
-@pytest.mark.parametrize("script", ["sim/toolkit/sims/capture.mjs", "place/toolkit/core/render/render-video.mjs"])
+@pytest.mark.parametrize("script", ["claude-motion/toolkit/sims/capture.mjs", "explainer-video/toolkit/core/render/render-video.mjs"])
 def test_a_film_keeps_the_colours_of_its_frames(script, tmp_path):
     """The macOS player shows a film without tags, or with the BT.709 curve, lighter than it was drawn."""
     image = pytest.importorskip("PIL.Image")
