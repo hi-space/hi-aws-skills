@@ -1,0 +1,8 @@
+/* One unit is one pixel at 1920x1080. Where the words stand is this film's own
+   decision: next to the subject, along an edge, on a surface. This is a placeholder.
+   kit/style.css already uses .cap, .title, .row, .sub and .ann: pick other class names. */
+:root { --u: calc(100vh / 1080); }
+#app { font-family: 'Pretendard Variable', 'Inter', sans-serif; word-break: keep-all; }
+.words { position: absolute; left: calc(96 * var(--u)); top: calc(96 * var(--u)); color: #22262a; }
+.words h2 { margin: 0; font-size: calc(72 * var(--u)); line-height: 1.16; font-weight: 800; letter-spacing: -.035em; }
+.words p { margin: calc(16 * var(--u)) 0 0; font-size: calc(34 * var(--u)); line-height: 1.5; font-weight: 500; }

@@ -1,7 +1,7 @@
 {
   "name": "hi-aws-skills",
   "metadata": {
-    "description": "hi-space's AWS skills for Claude Code and other Agent Skills runtimes: aws-diagram-design (AWS-branded editorial SVG + PNG diagrams with a Python generator), aws-drawio-diagram (editable draw.io diagrams with a verified stencil catalog), and aws-ppt-master (natively editable PPTX decks with AI images on Amazon Bedrock and a layout/copy-voice QA gate), and aws-tech-blog-writer (AWS Tech Blog posts in Korean house style, fact-checked, delivered as .docx with colour-coded placeholders, plus the aws-blog-review pre-submission review skill), and aws-workshop-studio (hands-on AWS workshop generator in the quick-* VitePress format with standalone aws-fact-check and persona-review skills), plus svg-figure (hand-drawn explanatory SVG figures with state-colour tokens, exported as .svg + .png) and demo-video-recorder (demo/LinkedIn videos of a web UI with Playwright and ffmpeg: in-page camera, story-scripted captions, highlight reels, one-take working demos for proposals)."
+    "description": "hi-space's AWS skills for Claude Code and other Agent Skills runtimes: aws-diagram-design (AWS-branded editorial SVG + PNG diagrams with a Python generator), aws-drawio-diagram (editable draw.io diagrams with a verified stencil catalog), and aws-ppt-master (natively editable PPTX decks with AI images on Amazon Bedrock and a layout/copy-voice QA gate), and aws-tech-blog-writer (AWS Tech Blog posts in Korean house style, fact-checked, delivered as .docx with colour-coded placeholders, plus the aws-blog-review pre-submission review skill), and aws-workshop-studio (hands-on AWS workshop generator in the quick-* VitePress format with standalone aws-fact-check and persona-review skills), plus svg-figure (hand-drawn explanatory SVG figures with state-colour tokens, exported as .svg + .png) and demo-video-recorder (demo/LinkedIn videos of a web UI with Playwright and ffmpeg: in-page camera, story-scripted captions, highlight reels, one-take working demos for proposals), and concept-motion (animated films that explain how a technology works, drawn by code on this computer, in three styles: designed scenes, a running simulation, realistic machines and cutaways), and motion-diagram (one moving diagram whose parts appear one after another, in the form and page colour that fit the subject; each part also exports alone as gif or svg)."
   },
   "owner": {
     "name": "hi-space"
@@ -33,9 +33,19 @@
       "description": "Fork of workshop-scaffold 0.2.6, insight-first: generate a complete hands-on AWS workshop (quick-* VitePress site, scenario labs, datasets, persona review, participant walkthrough loop) from a topic, scenarios and target customer, with the architecture rationale (why this architecture, per-service value, before/after) rendered on the overview page and architecture diagrams drawn with aws-diagram-design. Standalone skills aws-fact-check and persona-review; commands /new-workshop, /workshop-check, /workshop-walkthrough."
     },
     {
+      "name": "concept-motion",
+      "source": "./plugins/concept-motion",
+      "description": "Animated films that explain how a technology or a system works, drawn by code and rendered on this computer. Three skills: scene-film (designed scenes, step by step, HyperFrames), sim-film (one continuous simulation of many moving things or one 3D object, from claude-motion), explainer-film (realistic places, machines and cutaways, horizontal and vertical, from explainer-video). On-screen captions, synthesised sound, no accounts and no uploads. Not AWS-specific."
+    },
+    {
       "name": "demo-video-recorder",
       "source": "./plugins/demo-video-recorder",
       "description": "Demo / LinkedIn videos of a web UI on a headless Linux box: story script first, Playwright wall-clock recording with an in-page CSS camera (crisp zoom-ins), title card and captions burned from beats anchored to UI events, sped-up waits, highlight reel from several clips. Also captions user-made screen recordings (.mov). Not AWS-specific."
+    },
+    {
+      "name": "motion-diagram",
+      "source": "./plugins/motion-diagram",
+      "description": "One moving picture that explains how a system works, with parts that appear one after another in working order. The form follows the subject: a ring for a loop, two sides for a comparison, one scene in a place, messages between participants, cards in rows, or a shape of its own, on a light, dark or coloured page. Whole diagram as gif, mp4, png and svg; every part alone as a moving gif or svg, with or without its words, number and background. Korean text drawn as outlines, no browser needed. Started from a diagram made with fireworks-tech-graph. Not AWS-specific."
     },
     {
       "name": "svg-figure",

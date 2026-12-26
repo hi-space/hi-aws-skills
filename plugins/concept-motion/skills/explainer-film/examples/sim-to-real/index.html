@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>로봇의 Sim-to-Real 학습 과정</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<script type="module">
+// Example film, 40 seconds, 16:9: how a robot arm learns in simulation and then works in the real world.
+// plan.md holds the plan it was made from; model.js holds the arm, the conveyors, the boxes and one practice attempt.
+import { ExplainerStage, FONT } from "/core/runtime/stage.js";
+import { createPhysicalWorld, getProceduralGrainTexture } from "/core/runtime/physical-world.js";
+import { clamp, lerp, smoothstep, smootherstep, spring, noise2D, createRng, lerpColor, Easing, TAU } from "/core/runtime/motion.js";
+import { T, V, LineMaterial, buildArm, conveyor, buildBox, keys, attempt, fall, polar, HOME, DECK, AA, AB, REACH } from "./model.js";
+
+const PI = Math.PI, DUR = 39.6;
+const ev = (t, sfx, gain = 0.6) => ({ t, sfx, gain });
+const stage = new ExplainerStage({
+  id: "sim-to-real", title: document.title, duration: DUR, fps: 30, bg: "#0A0D0B", bgm: "editorial_pulse",
+  aspects: ["16:9"], // the camera moves and the text are placed for this format only
+  chapters: [
+    { title: "문제", start: 0, end: 6 }, { title: "시뮬레이션", start: 6, end: 14 },
+    { title: "도메인 랜덤화", start: 14, end: 22.2 }, { title: "실제 로봇 배포", start: 22.2, end: 30.3 },
+    { title: "실패 조건 추가", start: 30.3, end: 36.3 }, { title: "정리", start: 36.3, end: DUR },
+  ],
+  events: [
+    ev(0.12, "whoosh", 0.4), ev(1.15, "click", 0.6), ev(2.2, "marker", 0.4), ev(2.72, "stamp", 0.85), ev(3.0, "paper_flip", 0.5),
+    ev(3.62, "click", 0.6), ev(4.2, "whoosh", 0.8), ev(4.98, "sub_drop", 0.9), ev(5.02, "stamp", 0.7), ev(5.3, "radar_ping", 0.45),
+    ev(5.95, "riser", 0.6), ev(6.9, "chime", 0.45),
+    ev(8.05, "pop", 0.7), ev(9.65, "stamp", 0.5), ev(10.2, "whoosh", 0.6), ev(11.1, "pop", 0.45), ev(11.5, "data_tick", 0.6), ev(11.8, "pop", 0.4), ev(12.1, "data_tick", 0.6),
+    ev(12.4, "chime", 0.35), ev(12.8, "data_tick", 0.6), ev(13.1, "chime", 0.4), ev(13.45, "chime", 0.45),
+    ev(14.0, "whoosh", 0.6), ev(14.5, "shutter", 0.6), ev(15.0, "shutter", 0.6), ev(15.5, "shutter", 0.6),
+    ev(16.1, "marker", 0.7), ev(16.75, "marker", 0.6), ev(17.7, "sub_drop", 0.7), ev(19.3, "pop", 0.7), ev(19.6, "pop", 0.7), ev(19.9, "pop", 0.7), ev(20.85, "whoosh", 0.6), ev(21.3, "chime", 0.5),
+    ev(22.2, "whoosh", 0.7), ev(23.1, "pop", 0.6), ev(23.5, "riser", 0.6), ev(24.6, "stamp", 0.75), ev(24.75, "chime", 0.6), ev(25.3, "whoosh", 0.55),
+    ev(26.05, "radar_ping", 0.7), ev(26.65, "data_tick", 0.8), ev(26.8, "data_tick", 0.8), ev(27.1, "whoosh", 0.4), ev(27.95, "click", 0.7),
+    ev(28.25, "radar_ping", 0.6), ev(28.65, "data_tick", 0.8), ev(28.8, "data_tick", 0.8), ev(29.0, "whoosh", 0.4), ev(29.85, "click", 0.6), ev(29.95, "chime", 0.5),
+    ev(31.15, "click", 0.6), ev(31.7, "marker", 0.4), ev(32.15, "stamp", 0.85), ev(32.5, "shutter", 0.75), ev(32.75, "whoosh", 0.7),
+    ev(33.75, "pop", 0.7), ev(34.35, "stamp", 0.45), ev(35.2, "chime", 0.55), ev(35.55, "whoosh", 0.6), ev(36.25, "stamp", 0.6),
+    ev(36.8, "pop", 0.4), ev(37.1, "stamp", 0.35), ev(37.5, "pop", 0.35), ev(38.45, "click", 0.6), ev(38.55, "chime", 0.7),
+  ],
+});
+
+// ---------- palette: yellow enamel = real, green line = virtual, red = failure ----------
+const YEL = "#F5A512", GRN = "#61DC7A", RED = "#FF4B33", INK = "#14161C", PAPER = "#F6F3EC", SKY = "#2D7FF0";
+const S0 = [0.62, 0.6, 0.62], S1 = [0.56, 0.92, 0.56]; // ordinary box, tall slippery box
+const std = (color, metalness = 0.05, roughness = 0.6, extra = {}) => new T.MeshStandardMaterial({ color, metalness, roughness, ...extra });
+
+// =====================================================================================
+// REAL WORLD: a sunlit factory cell
+// =====================================================================================
+const R = createPhysicalWorld("sunlit-concrete", { fogDensity: 0, floor: false, fov: 30, exposure: 0.98, shadowSpan: 8 });
+R.scene.fog = new T.Fog("#E4DED2", 16, 42);
+R.scene.environmentIntensity = 0.42;
+R.hemi.intensity = 0.7; R.rim.intensity = 0.9;
+R.sun.shadow.normalBias = 0.014; R.sun.shadow.bias = -0.0002; R.sun.shadow.radius = 3;
+const conc = getProceduralGrainTexture("concrete", 72);
+const wallTex = conc.clone(); wallTex.repeat.set(5, 2); wallTex.needsUpdate = true;
+const rm = {
+  body: std(0xf5a512, 0.2, 0.33), dark: std(0x23282b, 0.35, 0.48), steel: std(0xa9b3ba, 0.78, 0.3), rubber: std(0x16181a, 0.02, 0.8),
+  roller: std(0xc3cacf, 0.7, 0.28), glow: new T.MeshBasicMaterial({ color: 0x23282b }),
+};
+const stone = std(0xd9d2c5, 0.02, 0.86, { bumpMap: conc, bumpScale: 0.4 });
+const floorTex = conc.clone(); floorTex.repeat.set(9, 9); floorTex.needsUpdate = true;
+function rmesh(geo, mat, x, y, z, parent = R.scene) {
+  const m = new T.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m); return m;
+}
+const rbox = (mat, x, y, z, w, h, d, parent) => rmesh(new T.BoxGeometry(w, h, d), mat, x, y, z, parent);
+{
+  const f = rmesh(new T.PlaneGeometry(60, 60), std(0xcfc8ba, 0.03, 0.72, { map: floorTex }), 0, 0, 0);
+  f.rotation.x = -PI / 2; f.castShadow = false;
+  // back wall: cast panels, dado and pipe run
+  const wall = std(0xe6e0d4, 0.02, 0.9, { map: wallTex });
+  for (let i = -4; i <= 4; i++) {
+    rbox(wall, i * 4.02, 4.2, -5.6, 3.96, 8.4, 0.4);
+    rbox(std(0xbdb5a6, 0.02, 0.9), i * 4.02 + 2.01, 4.2, -5.42, 0.34, 8.4, 0.3);
+  }
+  rbox(std(0x3e5a63, 0.05, 0.7), 0, 0.6, -5.35, 40, 1.2, 0.12);
+  rbox(std(0xf0b429, 0.05, 0.6), 0, 1.24, -5.34, 40, 0.09, 0.14);
+  // painted cell boundary with hazard stripes
+  const c = document.createElement("canvas"); c.width = 256; c.height = 32; const g = c.getContext("2d");
+  g.fillStyle = "#F1B122"; g.fillRect(0, 0, 256, 32); g.fillStyle = "#1D1F21";
+  for (let i = -1; i < 9; i++) { g.beginPath(); g.moveTo(i * 32, 32); g.lineTo(i * 32 + 16, 32); g.lineTo(i * 32 + 48, 0); g.lineTo(i * 32 + 32, 0); g.fill(); }
+  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace; tex.wrapS = T.RepeatWrapping; tex.repeat.set(5, 1); tex.anisotropy = 8;
+  const hz = new T.MeshStandardMaterial({ map: tex, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 });
+  for (const [x, z, l, r] of [[0, 3.75, 8.6, 0], [0, -2.95, 8.6, 0], [-4.3, 0.4, 6.7, PI / 2], [4.3, 0.4, 6.7, PI / 2]]) {
+    const m = rmesh(new T.PlaneGeometry(l, 0.2), hz, x, 0.004, z); m.rotation.set(-PI / 2, 0, r); m.castShadow = false;
+  }
+}
+// wall clock: its hands race while the arm makes one careful try
+const clock = new T.Group(); clock.position.set(2.85, 3.2, -5.2); R.scene.add(clock);
+{
+  const face = rmesh(new T.CylinderGeometry(0.98, 0.98, 0.1, 64), std(0xffffff, 0.02, 0.5), 0, 0, 0.05, clock); face.rotation.x = PI / 2;
+  rmesh(new T.TorusGeometry(0.98, 0.085, 16, 64), rm.dark, 0, 0, 0.1, clock);
+  for (let i = 0; i < 12; i++) { const a = i * TAU / 12, b = rbox(rm.dark, Math.sin(a) * 0.79, Math.cos(a) * 0.79, 0.11, i % 3 ? 0.04 : 0.075, i % 3 ? 0.12 : 0.2, 0.02, clock); b.rotation.z = -a; }
+}
+const hand = (l, w, mat, z) => { const g = new T.Group(); clock.add(g); g.position.z = z; rbox(mat, 0, l / 2 - 0.08, 0, w, l, 0.03, g); return g; };
+const hHour = hand(0.52, 0.09, rm.dark, 0.14), hMin = hand(0.78, 0.06, std(0xd8341f), 0.17);
+const conv1 = conveyor(rm, R.scene, AA), conv2 = conveyor(rm, R.scene, AB);
+const real = buildArm(rm, R.scene);
+
+// cardboard
+function cardTex(kind) {
+  const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d");
+  if (kind === "wrap") {
+    const k = g.createLinearGradient(0, 0, 256, 256); k.addColorStop(0, "#6FB0E6"); k.addColorStop(0.45, "#D9EEFB"); k.addColorStop(0.55, "#8CC3EC"); k.addColorStop(1, "#4F97D6");
+    g.fillStyle = k; g.fillRect(0, 0, 256, 256);
+    g.strokeStyle = "rgba(255,255,255,.75)"; for (let i = 0; i < 12; i++) { g.lineWidth = 1 + (i % 3) * 2; g.beginPath(); g.moveTo(0, i * 26 - 30); g.lineTo(256, i * 26 + 20); g.stroke(); }
+    g.strokeStyle = "rgba(20,60,110,.8)"; g.lineWidth = 7; g.strokeRect(3, 3, 250, 250);
+  } else {
+    g.fillStyle = "#C28B52"; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 256; i += 4) { g.fillStyle = `rgba(90,55,20,${0.03 + 0.03 * ((i * 7) % 5) / 5})`; g.fillRect(0, i, 256, 2); }
+    g.fillStyle = "#E3C590"; if (kind === "top") g.fillRect(104, 0, 48, 256); else g.fillRect(104, 0, 48, 74);
+    if (kind === "side") { g.strokeStyle = "#5E3A17"; g.lineWidth = 7; for (const x of [168, 212]) { g.beginPath(); g.moveTo(x, 222); g.lineTo(x, 172); g.moveTo(x - 14, 190); g.lineTo(x, 170); g.lineTo(x + 14, 190); g.stroke(); } g.fillStyle = "#5E3A17"; g.fillRect(152, 228, 76, 6); }
+    g.strokeStyle = "rgba(80,48,18,.7)"; g.lineWidth = 6; g.strokeRect(2, 2, 252, 252);
+  }
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+const side = std(0xffffff, 0, 0.82, { map: cardTex("side") }), top = std(0xffffff, 0, 0.82, { map: cardTex("top") });
+const card = [side, side, top, top, side, side];
+const wrapMat = new T.MeshPhysicalMaterial({ map: cardTex("wrap"), roughness: 0.12, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.08 });
+const rA = buildBox(card, R.scene), rB = buildBox(card, R.scene), rC = buildBox(wrapMat, R.scene);
+// boxes already ruined by earlier tries, and a stack waiting at the back
+const wreck = [[0.55, 2.5, 0.5, 0], [1.35, 2.75, 1.4, 0.1], [0.92, 2.6, 2.3, 1]].map(([x, z, a, k], i) => {
+  const b = buildBox(card, R.scene); b.set({ p: [x, 0.28 + (i === 2 ? 0.44 : 0), z], yaw: a, roll: i === 2 ? 0.22 : 0.03, s: S0, crushed: true }); return b; });
+for (const [x, y, z, a] of [[-3.7, 0.42, -3.6, 0.1], [-2.75, 0.42, -3.7, -0.08], [-3.3, 1.18, -3.65, 0.22], [2.2, 0.42, -4.1, 0.15]]) buildBox(card, R.scene).set({ p: [x, y, z], yaw: a, s: [0.86, 0.76, 0.86] });
+rbox(std(0xa9824e, 0, 0.9), -3.25, 0.03, -3.65, 2.3, 0.07, 1.3);
+
+// controller cabinet with a dock for the policy
+const cab = new T.Group(); cab.position.set(-1.75, 0, -1.75); cab.rotation.y = 0.18; R.scene.add(cab);
+rbox(std(0xe9ecec, 0.1, 0.45), 0, 1.02, 0, 1.3, 2.0, 0.7, cab); rbox(rm.dark, 0, 0.04, 0, 1.2, 0.08, 0.62, cab);
+rbox(rm.dark, 0, 1.3, 0.355, 0.98, 0.98, 0.03, cab);
+for (let i = 0; i < 5; i++) rbox(rm.dark, 0, 0.3 + i * 0.09, 0.352, 0.8, 0.028, 0.02, cab);
+const dockC = document.createElement("canvas"); dockC.width = dockC.height = 384; const dockTex = new T.CanvasTexture(dockC); dockTex.colorSpace = T.SRGBColorSpace; dockTex.anisotropy = 8;
+const dock = new T.Mesh(new T.PlaneGeometry(0.96, 0.96), new T.MeshBasicMaterial({ map: dockTex, transparent: true, toneMapped: false })); dock.position.set(0, 1.3, 0.376); cab.add(dock);
+const paintDock = (t) => { const g = dockC.getContext("2d"); g.clearRect(0, 0, 384, 384); chip(192, 192, 280, t, 1, 0, g); dockTex.needsUpdate = true; };
+// camera on a mast, looking at the infeed
+const mast = new T.Group(); mast.position.set(-4.0, 0, -0.75); R.scene.add(mast);
+rmesh(new T.CylinderGeometry(0.06, 0.07, 2.4, 20), rm.steel, 0, 1.2, 0, mast); rmesh(new T.CylinderGeometry(0.34, 0.38, 0.09, 32), rm.dark, 0, 0.045, 0, mast);
+const eye = new T.Group(); eye.position.set(0, 2.46, 0); mast.add(eye);
+rbox(std(0x4d5a66, 0.3, 0.4), 0, 0, 0, 0.42, 0.36, 0.62, eye);
+const lens = rmesh(new T.CylinderGeometry(0.13, 0.15, 0.18, 32), rm.dark, 0, 0, 0.38, eye); lens.rotation.x = PI / 2;
+const lensGlow = new T.MeshBasicMaterial({ color: 0x1b3a66 }); const lg = rmesh(new T.CircleGeometry(0.1, 32), lensGlow, 0, 0, 0.475, eye); lg.castShadow = false;
+const aimBox = V(...polar(AA, REACH, DECK + 0.3)); eye.lookAt(aimBox);
+const coneMat = new T.MeshBasicMaterial({ color: 0x2d7ff0, transparent: true, opacity: 0.2, depthWrite: false, side: T.DoubleSide });
+const coneLen = aimBox.distanceTo(V(-4.0, 2.46, -0.75)) + 0.1;
+const cone = new T.Mesh(new T.ConeGeometry(0.85, coneLen - 0.45, 4, 1, true).rotateX(-PI / 2).rotateZ(PI / 4).translate(0, 0, 0.45 + (coneLen - 0.45) / 2), coneMat); eye.add(cone);
+// floor cables with travelling pulses: camera -> cabinet -> arm
+const cable = (pts) => { const c = new T.CatmullRomCurve3(pts.map((p) => V(...p))); rmesh(new T.TubeGeometry(c, 60, 0.045, 10), rm.rubber, 0, 0, 0); return c; };
+const cable1 = cable([[-3.98, 0.12, -0.8], [-3.7, 0.05, -1.35], [-3.0, 0.05, -1.7], [-2.4, 0.09, -1.62]]);
+const cable2 = cable([[-1.1, 0.09, -1.55], [-0.7, 0.05, -1.35], [-0.25, 0.05, -1.0], [0, 0.22, -0.6]]);
+const beadMat = new T.MeshBasicMaterial({ color: 0x2d7ff0 }); const beads = [0, 1, 2, 3].map(() => { const m = new T.Mesh(new T.SphereGeometry(0.09, 20, 14), beadMat); R.scene.add(m); return m; });
+// signal tower
+const tower = new T.Group(); tower.position.set(1.55, 0, -1.9); R.scene.add(tower);
+rmesh(new T.CylinderGeometry(0.05, 0.05, 2.3, 16), rm.steel, 0, 1.15, 0, tower);
+const lampMat = [0xff2a14, 0x3ad15e].map((c) => new T.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.1, roughness: 0.3 }));
+rmesh(new T.CylinderGeometry(0.15, 0.15, 0.27, 28), lampMat[0], 0, 2.72, 0, tower); rmesh(new T.CylinderGeometry(0.15, 0.15, 0.27, 28), lampMat[1], 0, 2.43, 0, tower);
+rmesh(new T.CylinderGeometry(0.16, 0.16, 0.05, 28), rm.dark, 0, 2.88, 0, tower);
+const alarm = new T.PointLight(0xff2a14, 0, 12, 1.6); alarm.position.set(1.7, 3.0, -1.2); R.scene.add(alarm);
+// safety fence and a worker behind it
+const fence = new T.Group(); fence.position.set(4.75, 0, 1.9); R.scene.add(fence);
+const fy = std(0xf5b31a, 0.1, 0.5);
+for (const z of [-1.7, 0, 1.7]) rbox(fy, 0, 1.05, z, 0.11, 2.1, 0.11, fence);
+const mesh_ = new T.Group(); fence.add(mesh_);
+for (const y of [0.2, 2.02]) rbox(fy, 0, y, 0, 0.07, 0.07, 3.4, mesh_);
+for (let i = 0; i < 24; i++) rbox(rm.steel, 0, 1.1, -1.62 + i * 0.141, 0.022, 1.8, 0.022, mesh_);
+for (let i = 1; i < 9; i++) rbox(rm.steel, 0, 0.2 + i * 0.2, 0, 0.022, 0.022, 3.4, mesh_);
+const man = new T.Group(); man.position.set(6.05, 0, 1.75); man.rotation.y = -1.25; man.scale.setScalar(1.12); R.scene.add(man);
+const cloth = std(0x2f5f8f, 0, 0.85), vest = std(0xff6a2b, 0, 0.7), skin = std(0xe2ad86, 0, 0.7);
+rmesh(new T.CapsuleGeometry(0.13, 0.62, 6, 16), cloth, -0.15, 0.46, 0, man); rmesh(new T.CapsuleGeometry(0.13, 0.62, 6, 16), cloth, 0.15, 0.46, 0, man);
+const torso = new T.Group(); torso.position.y = 0.95; man.add(torso);
+rmesh(new T.CapsuleGeometry(0.27, 0.42, 8, 24), vest, 0, 0.36, 0, torso); rmesh(new T.SphereGeometry(0.2, 28, 20), skin, 0, 1.02, 0.02, torso);
+rmesh(new T.SphereGeometry(0.235, 28, 14, 0, TAU, 0, PI / 2), fy, 0, 1.07, 0, torso); rmesh(new T.CylinderGeometry(0.3, 0.3, 0.03, 28), fy, 0, 1.08, 0.05, torso);
+for (const x of [-0.07, 0.07]) rmesh(new T.SphereGeometry(0.026, 12, 10), rm.dark, x, 1.03, 0.205, torso);
+const arms = [-1, 1].map((s) => { const g = new T.Group(); g.position.set(s * 0.32, 0.58, 0); torso.add(g); rmesh(new T.CapsuleGeometry(0.085, 0.48, 6, 14), cloth, 0, -0.27, 0, g); rmesh(new T.SphereGeometry(0.1, 16, 12), skin, 0, -0.6, 0, g); return g; });
+
+// =====================================================================================
+// VIRTUAL WORLD: black studio, green survey grid, the same cell copied many times
+// =====================================================================================
+const N = createPhysicalWorld("noir-maquette", { fogDensity: 0, floor: false, fov: 30, exposure: 1.38, shadowSpan: 8 });
+N.scene.fog = new T.Fog("#050906", 14, 40);
+N.scene.environmentIntensity = 0.3;
+N.sun.shadow.normalBias = 0.02;
+const lineMats = [];
+const edge = (color, w, opacity = 1) => { const m = new LineMaterial({ color, linewidth: w, transparent: true, opacity, fog: true, depthWrite: false }); m.resolution.set(1920, 1080); lineMats.push(m); return m; };
+const vShade = { body: std(0x7f9689, 0.1, 0.5), dark: std(0x18231d, 0.2, 0.55), steel: std(0x9db0a5, 0.4, 0.38), rubber: std(0x0f1512, 0, 0.8), roller: std(0x42544a, 0.3, 0.45) };
+const heroEdge = edge(0x4dff7a, 2.8, 1), farEdge = edge(0x4dff7a, 1.6, 0.85), convEdge = edge(0x3f9a56, 1.2, 0.55);
+const vm = { ...vShade, edge: heroEdge }, vf = { ...vShade, edge: farEdge }, vc = { ...vShade, edge: convEdge };
+const vFloor = new T.Mesh(new T.PlaneGeometry(160, 160), std(0x131c17, 0.1, 0.7)); vFloor.rotation.x = -PI / 2; vFloor.receiveShadow = true; N.scene.add(vFloor);
+{
+  const pts = [], minor = [];
+  for (let i = -60; i <= 60; i++) { const a = i % 4 ? minor : pts; a.push(i, 0.006, -60, i, 0.006, 60, -60, 0.006, i, 60, 0.006, i); }
+  for (const [a, o] of [[pts, 0.8], [minor, 0.32]]) {
+    const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(a, 3));
+    N.scene.add(new T.LineSegments(g, new T.LineBasicMaterial({ color: 0x2fae52, transparent: true, opacity: o, depthWrite: false })));
+  }
+}
+const DX = 8.4, DZ = 7.2, rng = createRng(20);
+const padGeo = new T.PlaneGeometry(5.6, 5.0).rotateX(-PI / 2);
+const cells = [];
+for (let row = -5; row <= 0; row++) for (let col = -4; col <= 4; col++) {
+  const hero = row === 0 && col === 0, g = new T.Group();
+  g.position.set(col * DX, 0, row * DZ); N.scene.add(g);
+  conveyor(vc, g, AA); conveyor(vc, g, AB);
+  const pad = new T.Mesh(padGeo, new T.MeshBasicMaterial({ color: GRN, transparent: true, opacity: 0, depthWrite: false })); pad.position.set(0, 0.012, 0.5); g.add(pad);
+  const mat = std(0x9a7a52, 0.02, 0.7), em = edge(0x9ff0b0, hero ? 2.6 : 1.8, 1);
+  const w = [0.42, 0.62, 0.74][Math.floor(rng() * 3)], h = 0.42 + rng() * 0.4;
+  cells.push({ hero, g, col, row, arm: buildArm(hero ? vm : vf, g), pad, mat, em, box: buildBox(mat, g, em), seed: rng(), learn: rng(), D: 1.5 + rng() * 0.5, s: [w, h, w],
+    tint: ["#C28B52", "#4F97D6", "#C9CED2", "#D86A4A", "#E8D27A", "#7D6BC9"][Math.floor(rng() * 6)] });
+}
+const hero = cells.find((c) => c.hero);
+cells.sort((a, b) => (b.hero - a.hero));
+// ghost outlines for the position beat
+const ghostMat = edge(0x61dc7a, 1.8, 0.5); const ghosts = [0, 1, 2].map(() => buildBox(new T.MeshBasicMaterial({ visible: false }), N.scene, ghostMat));
+const lampV = { position: V(), visible: false };
+
+// =====================================================================================
+// CAMERAS   [aim xyz, azimuth°, elevation°, distance, shift x, shift y]  (shift = fraction of frame)
+// =====================================================================================
+function rig(w, k) {
+  const [ax, ay, az, a, e, d, sx, sy] = k, A = a * PI / 180, E = e * PI / 180, c = w.camera;
+  c.position.set(ax + Math.sin(A) * Math.cos(E) * d, ay + Math.sin(E) * d, az + Math.cos(A) * Math.cos(E) * d);
+  c.lookAt(ax, ay, az); c.aspect = 16 / 9;
+  c.setViewOffset(1920, 1080, -sx * 1920, -sy * 1080, 1920, 1080); c.updateMatrixWorld();
+}
+const twin = [0, 1.45, 0.5, 6, 12, 11.2, 0.07, 0.05];
+const camR = [
+  [[0, [-1.2, 1.3, 0.9, -4, 9, 8.6, 0.10, 0.06]], [2.3, [-0.7, 1.35, 0.7, 6, 10, 9.6, 0.10, 0.06]], [3.1, [-0.5, 1.15, 1.1, 10, 13, 9.9, 0.1, 0.06]], [4.0, [-0.2, 1.3, 0.8, 10, 12, 11, 0.06, 0.05]],
+    [4.85, [2.5, 1.35, 1.0, -14, 10, 12.0, 0.06, 0.06]], [5.5, [2.35, 1.4, 1.0, -12, 10, 12.2, 0.06, 0.06]], [6.0, twin], [22, twin]],
+  [[22.2, [-0.2, 1.55, 0, 8, 11, 12.6, 0.25, 0.02]], [25.2, [-0.3, 1.5, 0, 6, 11, 12.0, 0.25, 0.02]], [26.0, [-1.0, 1.55, 0, 3, 13, 12.2, 0.04, 0.045]], [28.6, [-0.9, 1.5, 0.1, 9, 14, 11.8, 0.04, 0.045]],
+    [30.2, [-0.5, 1.45, 0.2, 13, 13, 11.8, 0.03, 0.05]], [31.3, [-0.9, 1.25, 0.8, 7, 12, 9.6, 0.05, 0.06]], [32.4, [-0.9, 1.1, 0.9, 5, 13, 9.2, 0.05, 0.06]], [33.1, [0, 1.35, 0.4, 6, 12, 12.4, 0.25, 0.03]],
+    [36.2, [0, 1.4, 0.4, 4, 12, 12.2, 0.25, 0.03]], [37.0, [0, 1.6, 0.4, 2, 11, 12.6, 0.25, 0.09]], [DUR, [0, 1.6, 0.4, -4, 11, 12.0, 0.25, 0.09]]],
+];
+const camV = [
+  [[6, twin], [7.4, [0, 1.4, 0.5, 2, 12, 10.6, 0.07, 0.05]], [9.7, [-0.1, 1.3, 0.6, -8, 14, 10.2, 0.07, 0.05]], [11.4, [0, 0, -5.0, -15, 25, 26, 0, 0.12]], [14, [0, 0, -5.4, -7, 27, 28, 0, 0.12]]],
+  [[14, [0, 1.35, 0.6, -14, 13, 10.4, 0.06, 0.075]], [17.4, [0, 1.35, 0.6, 2, 13, 10.4, 0.06, 0.075]], [20.7, [0, 1.35, 0.6, 14, 15, 10.4, 0.06, 0.075]], [21.6, [0, 0.4, -4.5, 14, 23, 23, 0, 0.13]], [22.1, [0, 0.4, -4.5, 14, 23, 23.4, 0, 0.13]]],
+  [[22.1, [0, 1.35, 0.4, 14, 13, 11.6, 0, 0.05]], [23.0, [0, 1.55, 0.4, 8, 12, 13.4, -0.25, 0.05]], [25.3, [0, 1.55, 0.4, 2, 12, 13.0, -0.25, 0.05]], [32.2, [0, 1.35, 0.4, -4, 12, 12.8, -0.25, 0.03]], [36.2, [0, 1.35, 0.4, 4, 13, 12.2, -0.25, 0.03]],
+    [37.4, [0, 0, -6, -10, 26, 27, -0.25, 0.17]], [DUR, [0, 0, -6, -4, 27, 28, -0.25, 0.17]]],
+];
+const pickCam = (list, t) => { let s = list[0]; for (const c of list) if (t >= c[0][0]) s = c; return keys(t, s); };
+// divider position: virtual on the left of it, reality on the right
+const divX = (t) => keys(t, [[0, [-140]], [5.95, [-140]], [7.15, [2060]], [22.15, [2060]], [22.95, [960]], [25.25, [960]], [26.0, [-140]], [32.45, [-140]], [33.1, [960]], [DUR, [960]]])[0];
+const SLANT = 70;
+
+// =====================================================================================
+// REAL TIMELINE
+// =====================================================================================
+const w0 = S0[0] / 2, yB = DECK + S0[1] / 2, w1 = S1[0] / 2, yT = DECK + S1[1] / 2 + 0.2, A2 = AA;
+const SLEEP = [0.05, 1.35, 0.62, 0.2];
+// lying on the floor after the slip, the tall box is gripped again in the last act
+const slip1 = 31.68;
+const poseR = (t) => t < 22 ? keys(t, [
+  [-0.7, [AA + 0.2, 1.9, yB + 1.1, 0.46]], [0.7, [AA, REACH, yB, 0.46]], [1.15, [AA, REACH, yB, w0]], [2.0, [AA + 0.05, REACH, yB + 0.85, w0]], [2.35, [AA + 0.42, REACH, yB + 0.95, w0]], [2.6, [AA + 0.44, REACH, yB + 0.9, 0.46]],
+  [3.3, [A2, REACH, yB, 0.46]], [3.6, [A2, REACH, yB, w0]], [4.15, [A2 - 0.1, REACH - 0.05, yB + 0.85, w0]], [4.75, [0.55, REACH + 0.25, yB + 0.95, w0]], [5.1, [0.9, REACH + 0.1, yB + 0.8, 0.46]], [5.95, HOME], [22, HOME]])
+  : keys(t, [[24.7, SLEEP], [25.5, HOME], [27.0, HOME], [27.5, [AA, REACH, yB + 0.7, 0.46]], [27.85, [AA, REACH, yB, 0.46]], [28.05, [AA, REACH, yB, w0]], [28.3, [AA, REACH, yB + 0.3, w0]], [28.95, [AA, REACH, yB + 0.32, w0]],
+    [29.2, [AA + 0.3, REACH, yB + 0.95, w0]], [29.6, [AB, REACH, yB + 0.5, w0]], [29.8, [AB, REACH, yB, w0]], [29.95, [AB, REACH, yB, 0.46]], [30.45, [-0.3, 1.9, yT + 0.8, 0.46]],
+    [30.95, [AA, REACH, yT, 0.46]], [31.15, [AA, REACH, yT, w1]], [31.55, [AA + 0.05, REACH, yT + 0.75, w1]], [31.8, [AA + 0.36, REACH, yT + 0.85, w1 * 0.85]], [32.1, [AA + 0.4, REACH, yT + 0.85, 0.46]], [32.9, HOME], [36.4, HOME],
+    [36.9, [restA(), restR(), 0.9, 0.46]], [37.2, [restA(), restR(), 0.3, 0.46]], [37.4, [restA(), restR(), 0.3, w1]], [37.8, [restA(), restR(), 1.5, w1]], [38.25, [AB, REACH, 1.35, w1]], [38.5, [AB, REACH, DECK + 0.3, w1]], [38.65, [AB, REACH, DECK + 0.3, 0.46]], [39.2, [0.7, 1.95, 1.75, 0.46]]]);
+let rest = null;
+function slipFall(t) {
+  const q = poseR0(slip1), av = 0.95;
+  return fall(t - slip1, polar(q[0], q[1], q[2] - 0.2 - 0.18), [Math.cos(q[0]) * av, 0, -Math.sin(q[0]) * av], q[0], S1, { pitch: PI / 2, yaw: 0 });
+}
+function poseR0(t) { return keys(t, [[31.55, [AA + 0.05, REACH, yT + 0.75, w1]], [31.8, [AA + 0.36, REACH, yT + 0.85, w1]]]); }
+function restPose() { return rest ||= slipFall(slip1 + 3); }
+function restA() { const p = restPose().p; return Math.atan2(p[0], p[2]); }
+function restR() { const p = restPose().p; return Math.hypot(p[0], p[2]); }
+
+function hold(b, t, pose, s, go = 0, extra = {}) { b.set({ p: polar(pose[0], pose[1], pose[2] - go), yaw: pose[0], s, ...extra }); }
+const senseK = (t) => Math.max(pulse(t, 25.95, 26.65), pulse(t, 28.1, 28.65));
+const thinkK = (t) => Math.max(pulse(t, 26.55, 27.15), pulse(t, 28.55, 29.05));
+const moveK = (t) => Math.max(pulse(t, 27.05, 28.1), pulse(t, 28.95, 30.0));
+function pulse(t, a, b) { return smoothstep(a, a + 0.12, t) * (1 - smoothstep(b - 0.12, b, t)); }
+function realWorld(t) {
+  const q = poseR(t); real.pose({ a: q[0], r: q[1], y: q[2], g: q[3] });
+  // the sun crosses the hall during one slow attempt
+  const day = t < 7 ? smoothstep(-0.4, 2.6, t) : 1, sa = lerp(-1.35, 0.62, day);
+  R.sun.position.set(Math.sin(sa) * 13, lerp(7, 13, Math.sin(day * PI * 0.62)), 8.5);
+  R.sun.intensity = 2.9; R.sun.color.set(lerpColor("#FFC98A", "#FFF2DC", clamp(day * 1.5)));
+  hMin.rotation.z = -day * TAU * 4; hHour.rotation.z = -(2.2 + day * 4 / 12 * TAU);
+
+  // box 1: carried, slips, breaks
+  const ts = 2.3;
+  if (t < 0.95) rA.set({ p: polar(AA, REACH, yB), yaw: AA, s: S0 });
+  else if (t < ts) hold(rA, t, q, S0, 0.14 * smoothstep(1.9, ts, t), { roll: 0.16 * smoothstep(1.9, ts, t) });
+  else {
+    const p = poseR(ts), f = fall(t - ts, polar(p[0], p[1], p[2] - 0.14), [Math.cos(p[0]) * 1.1, 0, -Math.sin(p[0]) * 1.1], p[0], S0, { pitch: PI, yaw: 0.5, bounce: 0.1, g: 9.5 });
+    rA.set({ p: [f.p[0], f.hit ? f.p[1] - 0.03 : f.p[1], f.p[2]], yaw: f.yaw, pitch: f.hit ? 0 : f.pitch, roll: f.hit ? 0.04 : 0, s: S0, crushed: f.hit, show: t < 22 });
+  }
+  wreck.forEach((b) => { b.g.visible = t < 22; });
+  // box 2: rolls in, then is flung at the fence. Later the box of the working loop, then conveyed away.
+  const rel = 4.62;
+  if (t < 22) {
+    const roll = lerp(REACH + 1.5, REACH, smootherstep(1.9, 3.1, t));
+    if (t < 3.45) rB.set({ p: polar(AA, roll, yB), yaw: AA, s: S0, show: true });
+    else if (t < rel) hold(rB, t, q, S0);
+    else {
+      const p = poseR(rel), p0 = polar(p[0], p[1], p[2]), tau = t - rel, hitT = 0.36, vx = (4.38 - p0[0]) / hitT;
+      if (tau < hitT) rB.set({ p: [p0[0] + vx * tau, p0[1] + 0.9 * tau - 4 * tau * tau, p0[2] + 0.2 * tau], yaw: p[0] + tau * 5, pitch: tau * 6, s: S0 });
+      else {
+        const h0 = [4.38, p0[1] + 0.9 * hitT - 4 * hitT * hitT, p0[2] + 0.2 * hitT];
+        const f = fall(tau - hitT, h0, [-1.0, 0.8, 0.25], p[0] + hitT * 5, S0, { pitch: PI, yaw: 0.7, g: 9.5 });
+        rB.set({ p: f.p, yaw: f.yaw, pitch: f.pitch, s: S0, crushed: true });
+      }
+    }
+  } else if (t < 27.95) rB.set({ p: polar(AA, REACH, yB), yaw: AA, s: S0 });
+  else if (t < 29.85) hold(rB, t, q, S0);
+  else { const o = REACH + 3.2 * smoothstep(30.0, 32.6, t) ** 1.3; rB.set({ p: polar(AB, o, yB), yaw: AB, s: S0, show: o < 4.4 && t < 36 }); }
+  // box 3: wrapped, tall and slippery
+  if (t < 28.9) rC.set({ show: false, p: [0, 0, 0] });
+  else if (t < 31.05) { const o = lerp(REACH + 1.7, REACH, smootherstep(29.2, 30.6, t)); rC.set({ p: polar(AA, o, DECK + S1[1] / 2), yaw: AA, s: S1 }); }
+  else if (t < slip1) hold(rC, t, q, S1, 0.2 + 0.18 * smoothstep(31.3, slip1, t));
+  else if (t < 37.3) { const f = slipFall(t); rC.set({ ...f, s: S1 }); }
+  else {
+    const f = restPose(), off = f.yaw - restA();
+    if (t < 38.55) { const y = Math.max(q[2] - (0.3 - f.p[1]), S1[2] / 2); rC.set({ p: polar(q[0], q[1], y), yaw: q[0] + off * (1 - smoothstep(37.2, 37.6, t)), pitch: PI / 2, s: S1 }); }
+    else { const p = poseR(38.5); rC.set({ p: polar(AB, REACH, p[2] - (0.3 - f.p[1])), yaw: AB, pitch: PI / 2, s: S1 }); }
+  }
+  // fence rattles, alarm, worker flinches
+  const hit = Math.max(0, t - (rel + 0.36)), rattle = t > rel + 0.36 && t < 22 ? Math.exp(-hit * 4.5) : 0;
+  mesh_.position.x = rattle * 0.3 * Math.cos(hit * 34); mesh_.rotation.z = -rattle * 0.12 * Math.cos(hit * 30);
+  mast.visible = t > 22; clock.visible = t < 22;
+  dock.visible = t > 24.58; dock.scale.setScalar(1 + 0.12 * thinkK(t)); if (dock.visible) paintDock(t);
+  const flinch = t < 22 ? smoothstep(4.55, 4.95, t) * (1 - 0.35 * smoothstep(5.4, 6, t)) : 0;
+  torso.rotation.x = -0.34 * flinch; man.position.x = 6.05 + 0.35 * flinch; arms.forEach((g, i) => { g.rotation.x = -2.35 * flinch; g.rotation.z = (i ? 1 : -1) * (0.12 + 0.18 * flinch); });
+  const bad = Math.max(pulse(t, 2.75, 3.2), pulse(t, 4.95, 6.6) * (0.55 + 0.45 * Math.sin(t * 19)), pulse(t, 32.1, 33.4) * (0.6 + 0.4 * Math.sin(t * 17)));
+  const good = Math.max(pulse(t, 24.7, 25.8), pulse(t, 29.95, 30.7), pulse(t, 38.6, 41));
+  lampMat[0].emissiveIntensity = 0.1 + 1.7 * bad; lampMat[1].emissiveIntensity = 0.1 + 1.5 * good;
+  alarm.intensity = 26 * bad * (t < 22 ? 1 : 0.5);
+  // see -> decide -> move
+  const s = senseK(t), k = thinkK(t), m = Math.max(moveK(t), pulse(t, 24.7, 25.5));
+  cone.visible = s > 0.01; coneMat.opacity = 0.26 * s; lensGlow.color.set(lerpColor("#1B3A66", "#5AB0FF", s));
+  rm.glow.color.set(lerpColor("#23282B", "#2D9BFF", m));
+  const go = (c, a, b, i) => { const u = (t - a) / (b - a) - (i % 2) * 0.22; beads[i].visible = u > 0 && u < 1; if (beads[i].visible) beads[i].position.copy(c.getPoint(clamp(u))).add(V(0, 0.05, 0)); };
+  const second = t > 27.6 ? 1 : 0;
+  go(cable1, second ? 28.2 : 26.15, second ? 28.7 : 26.75, 0); go(cable1, second ? 28.2 : 26.15, second ? 28.7 : 26.75, 1);
+  go(cable2, second ? 28.65 : 26.75, second ? 29.1 : 27.25, 2); go(cable2, second ? 28.65 : 26.75, second ? 29.1 : 27.25, 3);
+}
+
+// =====================================================================================
+// VIRTUAL TIMELINE
+// =====================================================================================
+const BEAT = 1.6, T3 = 14.35;
+const C0 = new T.Color();
+function light(pos, col, int, hemi = 0.5) { N.sun.position.set(...pos); N.sun.color.set(col); N.sun.intensity = int; N.hemi.intensity = hemi; }
+const beatOf = (t) => (t >= T3 && t < T3 + 4 * BEAT ? Math.floor((t - T3) / BEAT) : -1);
+function heroState(t) {
+  const d = { s: S0, tint: "#C28B52", rough: 0.7, metal: 0.02 };
+  if (t < 7.3) return { ...d, r: attempt(0, 1, {}) };
+  if (t < 14) {
+    const list = [[7.3, 1.6, "miss"], [8.9, 1.6, "slip"], [10.5, 1.55, "slip"], [12.05, 1.7, "ok"], [13.75, 1.7, "ok"]];
+    const c = list.filter((c) => t >= c[0]).pop();
+    return { ...d, born: t - c[0], r: attempt(t - c[0], c[1], { mode: c[2], seed: c[0] }) };
+  }
+  const b = beatOf(t);
+  if (b >= 0) {
+    const tau = t - T3 - b * BEAT, o = {};
+    if (b === 1) Object.assign(d, { tint: "#58AEDB", rough: 0.05, metal: 0.1 }), o.slide = 0.2;
+    if (b === 2) { d.s = [0.72, 0.62, 0.72]; d.tint = "#8E979C"; d.rough = 0.28; d.metal = 0.85; o.sag = 0.42; }
+    if (b === 3) {
+      // the box keeps jumping, the arm keeps following, then takes it from the last place
+      const spots = SPOTS, j = tau < 0.3 ? 0 : tau < 0.6 ? 1 : 2, sp = spots[j];
+      const y0 = DECK + 0.3; let q;
+      if (tau < 0.95) q = keys(tau, [[0, HOME], [0.28, [spots[0][0], spots[0][1], 1.5, 0.46]], [0.56, [spots[1][0], spots[1][1], 1.5, 0.46]], [0.82, [spots[2][0], spots[2][1], sy(2) + 0.35, 0.46]], [0.95, [spots[2][0], spots[2][1], sy(2), 0.46]]]);
+      else q = keys(tau, [[0.95, [spots[2][0], spots[2][1], sy(2), 0.46]], [1.05, [spots[2][0], spots[2][1], sy(2), w0]], [1.35, [0.15, REACH, 1.6, w0]], [1.6, [0.7, REACH, 1.6, w0]]]);
+      const held = tau > 1.02;
+      return { ...d, born: tau - [0, 0.3, 0.6][j], ghost: true, r: { pose: { a: q[0], r: q[1], y: q[2], g: q[3] }, box: { p: held ? polar(q[0], q[1], q[2]) : polar(sp[0], sp[1], sy(j)), yaw: held ? q[0] : sp[0], s: S0 }, out: held ? 1 : 0 } };
+    }
+    return { ...d, born: tau, r: attempt(tau, BEAT, { ...o, s: d.s }) };
+  }
+  if (t < 22.15) { const t0 = t < T3 ? T3 : 20.75; return { ...d, born: t - t0, r: attempt(Math.max(0, t - t0), 1.5, {}) }; }
+  if (t < 33.7) { // idle while the policy leaves
+    return { ...d, r: attempt(0, 1, {}) };
+  }
+  if (t < 36.1) {
+    const c = t < 34.65 ? [33.75, 0.95, "slip"] : [34.65, 1.05, "ok"];
+    return { s: S1, tint: "#6FB0E6", rough: 0.15, metal: 0.05, red: t < 34.65 + 0.85, born: t - 33.7, r: attempt(Math.max(0, t - c[0]), c[1], { mode: c[2], s: S1, go: 0.2, seed: 3 }) };
+  }
+  const n = (t - 36.1) / 1.4;
+  return { ...d, born: (n % 1) * 1.4, r: attempt((n % 1) * 1.4, 1.4, { mode: Math.floor(n) % 2 ? "slip" : "miss", seed: Math.floor(n) }) };
+}
+const SPOTS = [[AA, REACH + 0.5], [-0.45, REACH], [0.12, REACH - 0.25]], sy = (j) => (j ? 0 : DECK) + 0.3;
+function virtualWorld(t) {
+  const wide = (t > 9.6 && t < 14) || (t > 20.6 && t < 22.2) || t > 36.1;
+  // lighting
+  light([-6.5, 10, 6.5], "#EAFBEF", 2.6, 0.5);
+  const b = beatOf(t), u = b >= 0 ? (t - T3 - b * BEAT) / BEAT : 0;
+  const amt = b === 0 ? 1 : 0; lampV.visible = b === 0;
+  if (b === 0) {
+    // morning side light, hard noon, blue night
+    const k = u < 0.34 ? 0 : u < 0.67 ? 1 : 2;
+    const L = [[[-9, 3.2, 4], "#FF9A3D", 4.6, 0.12], [[0.5, 12, 2.5], "#FFFFFF", 4.6, 0.75], [[8, 4.5, 3], "#4D7DFF", 3.4, 0.08]][k];
+    light(...L); lampV.position.set(...[[-3.5, 2.55, 0.3], [1.9, 3.35, 0.6], [3.5, 2.7, 0.4]][k]);
+  }
+  const span = wide ? 26 : 8, sc = N.sun.shadow.camera;
+  if (sc.right !== span) { sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.updateProjectionMatrix(); }
+  if (wide) N.sun.position.multiplyScalar(2.6);
+  N.sun.target.position.set(0, 0, wide ? -9 : 0); N.sun.target.updateMatrixWorld();
+  if (wide) N.sun.position.z -= 9;
+  const d = N.camera.position.length(); N.scene.fog.near = wide ? 26 : 12; N.scene.fog.far = wide ? 62 : 34;
+  vFloor.material.roughness = b === 1 ? 0.25 : 0.7;
+  vFloor.material.color.set(b === 1 ? "#1B3A48" : b === 2 ? "#1C1F1E" : "#131C17");
+  heroEdge.opacity = amt ? 0.55 : 0.95;
+
+  const h = heroState(t); hero.arm.pose(h.r.pose);
+  hero.mat.color.set(h.tint); hero.mat.roughness = h.rough; hero.mat.metalness = h.metal; hero.mat.envMapIntensity = b === 1 || b === 2 ? 3 : 1;
+  const grow = h.born === undefined ? 1 : clamp(spring(h.born + 0.03, { stiffness: 420, damping: 24 }), 0.01, 1.2);
+  hero.box.set({ ...h.r.box, s: h.r.box.s.map((v) => v * grow) });
+  hero.em.color.set(h.red ? RED : h.r.out < 0 ? RED : h.r.out > 0 ? GRN : "#C9F7D3");
+  padState(hero, h.r.out, h.red ? 0.3 : 0.2);
+  ghosts.forEach((g, i) => g.set({ show: !!h.ghost, p: polar(SPOTS[i][0], SPOTS[i][1], sy(i)), yaw: SPOTS[i][0], s: S0 }));
+
+  for (const c of cells) {
+    if (c.hero) continue;
+    c.g.visible = wide; if (!wide) continue;
+    const raw = t + c.seed * c.D, n = Math.floor(raw / c.D), tau = raw - n * c.D, start = n * c.D - c.seed * c.D;
+    const roll = Math.abs(noise2D(n * 3.7 + 0.5, c.col * 5.3 + c.row * 9.1, 4));
+    let ok = start > 9.9 + c.learn * 1.9;
+    if (t > 20 && t < 23) ok = c.seed > 0.14;
+    if (t > 36) ok = c.seed > 0.8;
+    const r = attempt(tau, c.D, { mode: ok ? "ok" : roll > 0.4 ? "slip" : "miss", s: t > 20 ? c.s : S0, seed: c.seed * 10 + n });
+    c.arm.pose(r.pose); c.mat.color.set(t > 20 ? c.tint : "#C28B52");
+    c.box.set(r.box); c.em.color.set(r.out < 0 ? RED : r.out > 0 ? GRN : "#9ff0b0"); padState(c, r.out, 0.42);
+  }
+}
+function padState(c, out, max) { c.pad.material.color.set(out < 0 ? RED : GRN); c.pad.material.opacity = out === 0 ? 0.035 : max; }
+
+// =====================================================================================
+// 2D LAYER
+// =====================================================================================
+const glowC = document.createElement("canvas"); glowC.width = 480; glowC.height = 270; const gg = glowC.getContext("2d");
+function render(w) { if (w.canvas.width !== 1920) w.renderer.setSize(1920, 1080, false); w.renderer.render(w.scene, w.camera); }
+const backR = (() => { const g = stage.ctx.createLinearGradient(0, 0, 0, 1080); g.addColorStop(0, "#F2EFE9"); g.addColorStop(1, "#DDD7CC"); return g; })();
+const backV = (() => { const g = stage.ctx.createLinearGradient(0, 0, 0, 1080); g.addColorStop(0, "#030504"); g.addColorStop(0.5, "#0A120D"); g.addColorStop(1, "#060907"); return g; })();
+function clipSide(g, x, left) { g.beginPath(); if (left) { g.moveTo(-10, -10); g.lineTo(x + SLANT, -10); g.lineTo(x - SLANT, 1090); g.lineTo(-10, 1090); } else { g.moveTo(1930, -10); g.lineTo(x + SLANT, -10); g.lineTo(x - SLANT, 1090); g.lineTo(1930, 1090); } g.closePath(); g.clip(); }
+const proj = (w, v) => { const p = v.clone().project(w.camera); return [(p.x + 1) * 960, (1 - p.y) * 540]; };
+const seg = (t, a, b, f = 0.28) => smoothstep(a, a + f, t) * (1 - smoothstep(b - 0.22, b, t));
+
+function say(text, x, y, size, a, { color = INK, align = "left", weight = 800, role = "title", halo = null, ls = -0.02 } = {}) {
+  if (a < 0.01) return { width: 0 };
+  return stage.drawText(text, x, y + (1 - a) * 14, { size, weight, family: FONT, color, align, baseline: "middle", alpha: a, role, letterSpacing: size * ls, ...(halo ? { strokeColor: halo, strokeWidth: size * 0.14 } : {}) });
+}
+// Leader line ending on a projected part, as in the machine-cutaway style.
+function pin(text, pt, x, y, a, { color = INK, halo = "rgba(246,243,236,.92)", align = "center", size = 50 } = {}) {
+  if (a < 0.01) return; const g = stage.ctx, up = pt[1] > y;
+  g.save(); g.globalAlpha = a; g.lineCap = "round"; g.lineJoin = "round"; g.beginPath(); g.moveTo(x, y + (up ? size * 0.68 : -size * 0.68)); g.lineTo(x, lerp(y, pt[1], 0.45)); g.lineTo(...pt);
+  g.lineWidth = 9; g.strokeStyle = halo; g.stroke(); g.lineWidth = 4; g.strokeStyle = color; g.stroke();
+  g.beginPath(); g.arc(...pt, 10, 0, TAU); g.fillStyle = color; g.fill(); g.lineWidth = 3; g.strokeStyle = halo; g.stroke(); g.restore();
+  say(text, x, y, size, a, { color, align, halo, role: "label" });
+}
+// The policy: a chip carrying a tiny network.
+function chip(cx, cy, s, t, a = 1, rot = 0, g = stage.ctx) {
+  if (a < 0.01 || s < 2) return; g.save(); g.translate(cx, cy); g.rotate(rot); g.scale(s / 100, s / 100); g.globalAlpha = a;
+  g.shadowColor = "rgba(70,230,110,.85)"; g.shadowBlur = 38; g.fillStyle = "#0B1510"; g.beginPath(); g.roundRect(-50, -50, 100, 100, 16); g.fill(); g.shadowBlur = 0;
+  g.fillStyle = "#C9D2CC"; for (let i = -2; i <= 2; i++) { g.fillRect(i * 17 - 4, -62, 8, 12); g.fillRect(i * 17 - 4, 50, 8, 12); g.fillRect(-62, i * 17 - 4, 12, 8); g.fillRect(50, i * 17 - 4, 12, 8); }
+  g.lineWidth = 5; g.strokeStyle = GRN; g.beginPath(); g.roundRect(-46, -46, 92, 92, 13); g.stroke();
+  const L = [[-28, [-17, 17]], [0, [-26, 0, 26]], [28, [-17, 17]]];
+  for (let i = 0; i < 2; i++) for (const y1 of L[i][1]) for (const y2 of L[i + 1][1]) { g.strokeStyle = "rgba(97,220,122,.55)"; g.lineWidth = 2.4; g.beginPath(); g.moveTo(L[i][0], y1); g.lineTo(L[i + 1][0], y2); g.stroke(); }
+  L.forEach(([x, ys], i) => ys.forEach((y, j) => { const k = 0.5 + 0.5 * Math.sin(t * 9 - i * 1.6 + j); g.fillStyle = lerpColor("#61DC7A", "#FFFFFF", k); g.beginPath(); g.arc(x, y, 7, 0, TAU); g.fill(); }));
+  g.restore();
+}
+// A studio lamp with a visible throw of light towards the robot.
+function lampIcon(p, to, color, power) {
+  const g = stage.ctx, an = Math.atan2(to[1] - p[1], to[0] - p[0]); g.save(); g.translate(...p); g.rotate(an);
+  g.globalCompositeOperation = "lighter"; const L = 760, b = g.createLinearGradient(20, 0, L, 0); b.addColorStop(0, color); b.addColorStop(1, "rgba(0,0,0,0)"); g.globalAlpha = 0.26 * power; g.fillStyle = b; g.beginPath(); g.moveTo(20, -26); g.lineTo(L, -300); g.lineTo(L, 300); g.lineTo(20, 26); g.fill();
+  g.globalCompositeOperation = "source-over"; g.globalAlpha = 1; g.fillStyle = "#3A4540"; g.strokeStyle = "#DCE6E0"; g.lineWidth = 5; g.lineJoin = "round"; g.beginPath(); g.moveTo(-46, -20); g.lineTo(-10, -22); g.lineTo(26, -44); g.lineTo(26, 44); g.lineTo(-10, 22); g.lineTo(-46, 20); g.closePath(); g.fill(); g.stroke();
+  g.shadowColor = color; g.shadowBlur = 40; g.fillStyle = color; g.beginPath(); g.ellipse(28, 0, 13, 38, 0, 0, TAU); g.fill(); g.restore();
+}
+const q3 = (a, b, c, u) => [(1 - u) ** 2 * a[0] + 2 * u * (1 - u) * b[0] + u * u * c[0], (1 - u) ** 2 * a[1] + 2 * u * (1 - u) * b[1] + u * u * c[1]];
+function trail(a, b, c, u, color, w = 12) { const g = stage.ctx; g.save(); g.lineCap = "round"; g.strokeStyle = color; for (let i = 0; i < 26; i++) { const v = u - i * 0.018; if (v <= 0.01) break; const p = q3(a, b, c, v), q = q3(a, b, c, Math.max(0, v - 0.018)); g.globalAlpha = (1 - i / 26) * 0.8; g.lineWidth = w * (1 - i / 30); g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke(); } g.restore(); }
+// Failure snapshot: a photo of the box on its side.
+function photo(cx, cy, s, rot, a = 1) {
+  if (a < 0.01) return; const g = stage.ctx; g.save(); g.translate(cx, cy); g.rotate(rot); g.scale(s / 100, s / 100); g.globalAlpha = a;
+  g.shadowColor = "rgba(0,0,0,.45)"; g.shadowBlur = 24; g.shadowOffsetY = 8; g.fillStyle = "#FFFFFF"; g.beginPath(); g.roundRect(-70, -58, 140, 116, 8); g.fill(); g.shadowColor = "transparent";
+  g.fillStyle = "#E9E2D4"; g.fillRect(-61, -49, 122, 98); g.fillStyle = "#C9BFAC"; g.fillRect(-61, 22, 122, 27);
+  g.save(); g.translate(6, 8); g.rotate(-0.42);
+  const f = (c, ...p) => { g.fillStyle = c; g.beginPath(); p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); g.strokeStyle = "#1F5E96"; g.lineWidth = 2.5; g.stroke(); };
+  f("#7DBAEA", [-34, -10], [24, -10], [24, 22], [-34, 22]); f("#CBE6F8", [-34, -10], [-20, -24], [38, -24], [24, -10]); f("#4F97D6", [24, -10], [38, -24], [38, 8], [24, 22]); g.restore();
+  g.strokeStyle = RED; g.lineWidth = 6; g.lineCap = "round"; for (const [x, y] of [[-40, -36], [-26, -42], [-12, -40]]) { g.beginPath(); g.moveTo(x, y); g.lineTo(x + 3, y + 14); g.stroke(); }
+  g.lineWidth = 6; g.beginPath(); g.roundRect(-67, -55, 134, 110, 6); g.stroke(); g.restore();
+}
+function brackets(pts, a, color) {
+  if (a < 0.01) return; const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), m = lerp(70, 26, a), x0 = Math.min(...xs) - m, x1 = Math.max(...xs) + m, y0 = Math.min(...ys) - m, y1 = Math.max(...ys) + m, L = 44, g = stage.ctx;
+  g.save(); g.globalAlpha = a; g.strokeStyle = color; g.lineWidth = 8; g.lineCap = "round"; g.lineJoin = "round";
+  for (const [x, y, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]]) { g.beginPath(); g.moveTo(x + dx * L, y); g.lineTo(x, y); g.lineTo(x, y + dy * L); g.stroke(); } g.restore();
+}
+const corners = (b) => { const o = []; b.g.updateMatrixWorld(true); for (const i of [-0.5, 0.5]) for (const j of [-0.5, 0.5]) for (const k of [-0.5, 0.5]) o.push(V(i, j, k).applyMatrix4(b.g.matrixWorld)); return o; };
+function arrowPath(a, b, c, u, color, w) { // flowing arrow of the learning loop
+  const g = stage.ctx, n = 40; g.save(); g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = color; g.fillStyle = color; g.lineWidth = w; g.beginPath();
+  for (let i = 0; i <= n; i++) { const p = q3(a, b, c, (i / n) * u); i ? g.lineTo(...p) : g.moveTo(...p); } g.stroke();
+  if (u > 0.05) { const p = q3(a, b, c, u), q = q3(a, b, c, u - 0.03), an = Math.atan2(p[1] - q[1], p[0] - q[0]); g.translate(...p); g.rotate(an); g.beginPath(); g.moveTo(w * 2.4, 0); g.lineTo(-w * 0.8, -w * 1.9); g.lineTo(-w * 0.8, w * 1.9); g.closePath(); g.fill(); } g.restore();
+}
+
+const held3 = (tau) => tau > 1.02;
+const dockPt = () => proj(R, cab.localToWorld(V(0, 1.3, 0.38)));
+const Lx = 96;
+function overlay(t) {
+  const g = stage.ctx, WH = "#FFFFFF", dim = "rgba(255,255,255,.42)";
+  // 1 problem
+  say("실제 로봇으로만 학습하면", Lx, 118, 60, seg(t, 0.05, 5.95), { weight: 700, color: "#3B3F47" });
+  say("느리고", Lx, 232, 140, seg(t, 0.25, 2.28)); say("비싸고", Lx, 232, 140, seg(t, 2.42, 4.12)); say("위험합니다", Lx, 226, 122, seg(t, 4.3, 5.95), { color: "#D32D16" });
+  // 2 simulation
+  say("시뮬레이션에 똑같이 만듭니다", Lx, 128, 84, seg(t, 6.55, 9.6), { color: WH });
+  say("실패하면 다시 시도합니다", Lx, 226, 56, seg(t, 7.7, 9.6), { color: GRN, weight: 700 });
+  say("여러 로봇이 동시에 학습합니다", Lx, 128, 84, seg(t, 10.3, 14), { color: WH });
+  if (t > 10.3 && t < 14) {
+    const a = seg(t, 11.0, 14); g.save(); g.globalAlpha = a; g.fillStyle = RED; g.beginPath(); g.roundRect(Lx + 4, 208, 40, 40, 6); g.fill(); g.fillStyle = GRN; g.beginPath(); g.roundRect(Lx + 208, 208, 40, 40, 6); g.fill(); g.restore();
+    say("실패", Lx + 60, 230, 52, a, { color: WH, weight: 700 }); say("성공", Lx + 264, 230, 52, a, { color: WH, weight: 700 }); say("→ 보상(Reward) → 정책(Policy) 수정", Lx + 392, 230, 52, a, { color: WH, weight: 700 });
+  }
+  // 3 domain randomisation
+  say("시도할 때마다 조건을 바꿉니다", Lx, 128, 84, seg(t, 14.05, 20.7), { color: WH });
+  const b = beatOf(t), words = ["조명", "마찰", "무게", "위치"]; let x = Lx;
+  words.forEach((w, i) => {
+    const a = seg(t, 14.15 + i * 0.05, 20.7), on = i === b; if (a < 0.01) return;
+    const m = say(w, x, 232, 64, a, { color: on ? "#FFC443" : i < b ? "rgba(255,255,255,.72)" : dim, weight: on ? 800 : 700 });
+    if (on) { const u = Easing.easeOutCubic(clamp((t - T3 - b * BEAT) / 0.3)); g.fillStyle = "#FFC443"; g.fillRect(x, 276, m.width * u, 7); } x += m.width + 58;
+  });
+  if (b >= 0) {
+    const tau = t - T3 - b * BEAT, a = seg(tau, 0.02, BEAT, 0.12), o = { color: "#FFC443", halo: "rgba(6,10,8,.9)", size: 54 };
+    const bp = proj(N, hero.box.g.position.clone());
+    if (b === 0) { const k = tau / BEAT < 0.34 ? 0 : tau / BEAT < 0.67 ? 1 : 2; const lp = proj(N, lampV.position); lampIcon(lp, proj(N, V(0, 0.9, 0.5)), ["#FF9A3D", "#FFFFFF", "#5B86FF"][k], [1, 1, 0.45][k]); say(["옆에서", "위에서", "어둡게"][k], [lp[0] + 90, lp[0] + 90, lp[0] - 90][k], lp[1], 54, 1, { color: ["#FFB066", "#FFFFFF", "#9DB8FF"][k], halo: o.halo, role: "label", align: k === 2 ? "right" : "left" }); }
+    if (b === 1) pin("미끄럽게", bp, clamp(bp[0], 260, 1660), 940, a, o);
+    if (b === 2) pin("무겁게", bp, clamp(bp[0], 260, 1660), 940, a, o);
+    if (b === 3) say("다른 곳에", bp[0] + 110, bp[1] + (tau < 0.3 ? -110 : 0), 54, held3(tau) ? 0 : a, { color: o.color, halo: o.halo, role: "label" });
+  }
+  say("조건이 달라져도 성공합니다", Lx, 128, 84, seg(t, 20.8, 22.3), { color: WH });
+
+  // the technical name of each step, quietly at the top right, with the original term under the Korean one
+  const term = (w, original, a, c) => { say(w, 1824, 108, 46, a, { color: c, align: "right", weight: 700, role: "term" }); say(original, 1824, 160, 36, a, { color: c, align: "right", weight: 600, role: "term", ls: 0 }); };
+  term("시뮬레이션", "Simulation", seg(t, 7.3, 9.7), GRN); term("강화학습", "Reinforcement Learning", seg(t, 10.4, 14), GRN); term("도메인 랜덤화", "Domain Randomization", seg(t, 14.1, 22.1), GRN);
+  term("실제 로봇 배포", "Sim-to-Real Transfer", seg(t, 23.0, 25.35), "#8A4B00"); term("폐루프 제어", "Closed-loop Control", seg(t, 26.0, 30.25), "#8A4B00"); term("실패 조건 추가", "Real-to-Sim", seg(t, 33.05, 36.2), "#8A4B00");
+  // 4 sim-to-real
+  const s4 = seg(t, 22.6, 25.35);
+  say("학습한 정책을", Lx, 122, 84, s4, { color: WH }); say("실제 로봇에 배포합니다", Lx, 222, 84, s4, { color: WH });
+  const tagA = Math.max(seg(t, 22.95, 25.3), seg(t, 33.05, 36.3));
+  say("시뮬레이션", 868, 940, 58, tagA, { color: GRN, align: "right", role: "label", halo: "rgba(4,8,6,.8)" }); say("실제 환경", 1000, 940, 58, tagA, { color: "#8A4B00", role: "label", halo: "rgba(246,243,236,.85)" });
+  if (t > 22.9 && t < 24.6) {
+    const from = [735, 560], ctl = [960, 60], to = dockPt(), u = smootherstep(23.55, 24.6, t), pop = spring(t - 23.0, { stiffness: 220, damping: 16 });
+    const p = q3(from, ctl, to, u), size = lerp(190 * pop, dockSize(), smoothstep(0.6, 1, u)) * (1 + 0.16 * thinkK(t) + 0.25 * Math.exp(-Math.max(0, t - 24.6) * 7) * (t > 24.6 ? 1 : 0));
+    if (u > 0 && u < 1) trail(from, ctl, to, u, "#61DC7A", 16);
+    chip(p[0], p[1], size, t);
+    say("정책(Policy)", p[0], p[1] + size * 0.62 + 44, 58, seg(t, 23.1, 24.5), { color: u > 0.45 ? "#0D6B2A" : GRN, align: "center", halo: u > 0.45 ? "rgba(246,243,236,.9)" : "rgba(4,8,6,.9)", role: "label" });
+  }
+  const s5 = seg(t, 26.0, 30.25);
+  say("촬영하고, 추론하고, 움직입니다", Lx, 122, 84, s5); say("이 과정을 계속 반복합니다", Lx, 218, 54, s5, { weight: 700, color: "#3B3F47" });
+  if (s5 > 0) {
+    const k = [senseK(t), thinkK(t), moveK(t)], c = (v) => lerpColor("#5B606A", "#1266DD", v);
+    loopHud(t, s5, k);
+    brackets(corners(rB).map((v) => proj(R, v)), senseK(t), SKY);
+  }
+  // 5 feedback
+  say("학습에 없던 조건에서 실패하면", Lx, 122, 84, seg(t, 30.45, 32.5));
+  const s6 = seg(t, 33.0, 36.2);
+  say("그 조건을 시뮬레이션에 추가해", Lx, 118, 66, s6, { color: WH }); say("다시 학습합니다", Lx, 206, 66, s6, { color: WH });
+  if (t > 32.1 && t < 36.4) {
+    const pts = corners(rC).map((v) => proj(R, v)), cx = pts.reduce((s, p) => s + p[0], 0) / 8, cy = pts.reduce((s, p) => s + p[1], 0) / 8;
+    brackets(pts, seg(t, 32.15, 32.85, 0.2), RED);
+    const fl = 0.75 * Math.exp(-Math.max(0, t - 32.5) * 9) * (t >= 32.5 ? 1 : 0); if (fl > 0.02) { g.fillStyle = `rgba(255,255,255,${fl})`; g.fillRect(0, 0, 1920, 1080); }
+    const u = smootherstep(32.85, 33.7, t), a = seg(t, 32.5, 33.95, 0.1), from = [cx - 330, cy - 50], ctl = [760, 760], to = [330, 720];
+    if (u > 0 && u < 1) trail(from, ctl, to, u, RED, 16);
+    const p = q3(from, ctl, to, u); photo(p[0], p[1], lerp(210, 170, u), lerp(-0.08, 0.1, u), a);
+    say("실패 사례", p[0], p[1] - lerp(172, 150, u), 54, seg(t, 32.6, 33.75), { color: RED, align: "center", halo: "rgba(255,255,255,.95)", role: "label" });
+    // policy goes back, better
+    const v = smootherstep(35.5, 36.25, t), pop = spring(t - 35.25, { stiffness: 260, damping: 18 });
+    if (t > 35.25 && t < 36.25) { const A = [215, 560], B = [700, 170], C = dockPt(), q = q3(A, B, C, v); if (v > 0 && v < 1) trail(A, B, C, v, GRN, 16); chip(q[0], q[1], lerp(170 * pop, dockSize(), smoothstep(0.6, 1, v)), t); }
+  }
+  // 6 one line
+  say("여러 조건에서", 96, 118, 92, seg(t, 36.4, 99), { color: WH }); say("학습했기 때문에", 96, 228, 92, seg(t, 36.55, 99), { color: WH });
+  say("실제 환경에서도", 1080, 118, 92, seg(t, 37.4, 99)); say("성공합니다", 1080, 228, 92, seg(t, 37.55, 99));
+}
+function dockSize() { const a = proj(R, cab.localToWorld(V(-0.4, 1.3, 0.38))), b = proj(R, cab.localToWorld(V(0.4, 1.3, 0.38))); return Math.abs(b[0] - a[0]) * 0.88; }
+// Three words on a track. A runner keeps circling, so the repetition is visible.
+function loopHud(t, a, k) {
+  const g = stage.ctx, y = 940, X = [560, 960, 1380], names = ["카메라·센서 입력", "정책 추론", "모터 구동"];
+  const xs = [360, 960, 1560], half = [258, 214, 214];
+  g.save(); g.globalAlpha = a;
+  g.lineCap = "round"; g.lineJoin = "round";
+  const col = "#6B6F78"; g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 7;
+  const arrow = (x0, x1) => { g.beginPath(); g.moveTo(x0, y); g.lineTo(x1 - 12, y); g.stroke(); g.beginPath(); g.moveTo(x1 + 8, y); g.lineTo(x1 - 18, y - 16); g.lineTo(x1 - 18, y + 16); g.fill(); };
+  arrow(xs[0] + half[0] + 26, xs[1] - half[1] - 26); arrow(xs[1] + half[1] + 26, xs[2] - half[2] - 26);
+  // return path
+  g.beginPath(); g.moveTo(xs[2], y + 54); g.lineTo(xs[2], y + 78); g.arcTo(xs[2], y + 96, xs[2] - 18, y + 96, 18); g.lineTo(xs[0] + 18, y + 96); g.arcTo(xs[0], y + 96, xs[0], y + 78, 18); g.lineTo(xs[0], y + 66); g.stroke();
+  g.beginPath(); g.moveTo(xs[0], y + 48); g.lineTo(xs[0] - 16, y + 74); g.lineTo(xs[0] + 16, y + 74); g.fill();
+  names.forEach((n, i) => { g.fillStyle = lerpColor("#FBF9F4", "#1266DD", k[i]); g.strokeStyle = lerpColor("#6B6F78", "#1266DD", k[i]); g.lineWidth = 4; g.beginPath(); g.roundRect(xs[i] - half[i], y - 46, half[i] * 2, 92, 46); g.fill(); g.stroke(); });
+  g.restore();
+  names.forEach((n, i) => say(n, xs[i], y + 2, 50, a, { color: lerpColor("#2B2F37", "#FFFFFF", k[i]), align: "center", weight: 700, role: "label" }));
+  ["관측(Observation)", "정책(Policy)", "행동(Action)"].forEach((n, i) => say(n, xs[i], y - 78, 38, a, { color: "#1D2027", halo: "rgba(246,243,236,.95)", align: "center", weight: 700, role: "term", ls: 0 }));
+}
+
+stage.start((t, st) => {
+  const g = st.ctx, X = divX(t), showR = X < 1990, showV = X > -70;
+  const shakeT = t > 4.98 && t < 6 ? Math.exp(-(t - 4.98) * 5) * 16 : t > 2.78 && t < 3.6 ? Math.exp(-(t - 2.78) * 8) * 9 : 0;
+  const sx = noise2D(t * 23, 1.3, 7) * shakeT, sy_ = noise2D(4.2, t * 25, 9) * shakeT;
+  if (showV) {
+    rig(N, pickCam(camV, t)); virtualWorld(t); render(N);
+    g.save(); clipSide(g, X, true); g.fillStyle = backV; g.fillRect(0, 0, 1920, 1080); g.drawImage(N.canvas, 0, 0);
+    gg.globalCompositeOperation = "copy"; gg.filter = "blur(5px)"; gg.drawImage(N.canvas, 0, 0, 480, 270); gg.filter = "none";
+    g.globalCompositeOperation = "lighter"; g.globalAlpha = 0.38; g.drawImage(glowC, 0, 0, 1920, 1080); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+    const sh = g.createLinearGradient(0, 0, 0, 400); sh.addColorStop(0, "rgba(3,6,4,.7)"); sh.addColorStop(0.65, "rgba(3,6,4,.3)"); sh.addColorStop(1, "rgba(3,6,4,0)"); g.fillStyle = sh; g.fillRect(0, 0, 1920, 400);
+    g.restore();
+  }
+  if (showR) {
+    rig(R, pickCam(camR, t)); realWorld(t); render(R);
+    g.save(); clipSide(g, X, false); g.fillStyle = backR; g.fillRect(0, 0, 1920, 1080); g.drawImage(R.canvas, sx - 12, sy_ - 7, 1944, 1094);
+    const sh = g.createLinearGradient(0, 0, 0, 380); sh.addColorStop(0, "rgba(246,243,236,.5)"); sh.addColorStop(0.6, "rgba(246,243,236,.22)"); sh.addColorStop(1, "rgba(246,243,236,0)"); g.fillStyle = sh; g.fillRect(0, 0, 1920, 380);
+    const warn = pulse(t, 4.95, 6.1) * (0.6 + 0.4 * Math.sin(t * 19));
+    if (warn > 0.01) { const v = g.createRadialGradient(960, 540, 480, 960, 540, 1150); v.addColorStop(0, "rgba(220,30,10,0)"); v.addColorStop(1, `rgba(220,30,10,${0.42 * warn})`); g.fillStyle = v; g.fillRect(0, 0, 1920, 1080); }
+    g.restore();
+  }
+  if (showR && showV) { g.save(); g.strokeStyle = GRN; g.lineWidth = 8; g.shadowColor = GRN; g.shadowBlur = 30; g.beginPath(); g.moveTo(X + SLANT, -10); g.lineTo(X - SLANT, 1090); g.stroke(); g.restore(); }
+  overlay(t);
+});
+</script>
+</body>
+</html>

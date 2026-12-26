@@ -1,0 +1,1068 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inside an AI Superchip &amp; Liquid-Cooled Compute Node</title>
+  <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from "three";
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { createPhysicalWorld, getProceduralGrainTexture } from "/core/runtime/physical-world.js";
+import { TAU, lerp, smoothstep, smootherstep, createRng } from "/core/runtime/motion.js";
+
+const captions = [
+  [0.18, 3.62, "Why does a liquid-cooled node", "need fans?"],
+  [3.72, 7.92, "Coolant carries heat", "away from the chips."],
+  [8.02, 12.92, "The blowers cool", "the rest of the board with air."],
+  [13.04, 15.78, "Eight memory stacks", "feed two GPU dies."],
+  [15.84, 18.46, "Data crosses the silicon interposer."],
+  [18.56, 21.32, "The vapor chamber", "spreads heat from the dies."],
+  [21.38, 24, "Copper fins transfer that heat", "to the coolant."],
+].map(([start,end,...lines])=>({start,end,lines,text:lines.join(" ")}));
+const stage = new ExplainerStage({
+  id: "exploded-view",
+  title: "Inside an AI Superchip & Liquid-Cooled Compute Node",
+  duration: 24, fps: 30, bg: "#101C29", captions,
+  chapters: [
+    { start: 0, end: 3.7, title: "The compute node" },
+    { start: 3.7, end: 8, title: "Coolant path" },
+    { start: 8, end: 18.5, title: "Under the blowers" },
+    { start: 18.5, end: 24, title: "Thermal cross-section" },
+  ],
+  events: [
+    { t: 0.12, sfx: "sub_drop", gain: 0.52 },
+    { t: 3.38, sfx: "whoosh", gain: 0.58 },
+    { t: 4.82, sfx: "click", gain: 0.44 },
+    { t: 5.46, sfx: "click", gain: 0.44 },
+    { t: 7.65, sfx: "riser", gain: 0.46 },
+    { t: 8.28, sfx: "whoosh", gain: 0.52 },
+    { t: 10.48, sfx: "shutter", gain: 0.48 },
+    { t: 13, sfx: "data_tick", gain: 0.64 },
+    { t: 15.85, sfx: "radar_ping", gain: 0.36 },
+    { t: 18.5, sfx: "whoosh", gain: 0.6 },
+    { t: 20.54, sfx: "click", gain: 0.55 },
+    { t: 21.38, sfx: "chime", gain: 0.42 },
+  ],
+});
+stage.meta.bgm = "editorial_pulse";
+stage.meta.narration = captions.map(c => c.text).join(" ");
+const noCaptions = new URLSearchParams(location.search).get("nocap") === "1";
+
+const world = createPhysicalWorld("noir-maquette", {
+  exposure: 1.01, shadowSpan: 7.4, floor: false, fogDensity: 0,
+});
+const { scene, renderer, camera, sun, rim, hemi } = world;
+const V = THREE.Vector3;
+const sides = [-1, 1];
+const rad = THREE.MathUtils.degToRad;
+const series = (n, fn) => Array.from({length: n}, (_, i) => fn(i));
+const clock = {value: 0};
+const C = { ice: "#42D7FF", heat: "#FF9957", data: "#63F5BD", gold: "#FFC266", white: "#F4F9FF" };
+renderer.localClippingEnabled = true;
+// The working distance is 13–34 units. Preserve precision in the thin laminates.
+camera.near = 1.5;
+camera.far = 64;
+scene.environmentIntensity = 1.04;
+sun.color.set("#FFF2DE");
+sun.position.set(-7, 13, 5);
+sun.intensity = 3.2;
+sun.shadow.normalBias = 0.008;
+sun.shadow.bias = -0.00017;
+rim.color.set("#A2DFFF");
+// Rake across the lip instead of reflecting the source into the opening lens.
+rim.position.set(9.5, 3.3, -6);
+rim.intensity = 3.15;
+hemi.color.set("#DFEEFF");
+hemi.groundColor.set("#8299B2");
+hemi.intensity = 0.88;
+const fill = new THREE.DirectionalLight("#DEE9FF", 1.32);
+fill.position.set(6, 3, 8);
+scene.add(fill);
+
+// Three independently moving section planes. +Z is the front of the assembly.
+const plane = () => new THREE.Plane(new V(0, 0, -1), 3);
+const lidCut = plane(), coldCut = plane(), packageCut = plane();
+const clipped = new Map();
+function section(material, cut) {
+  if (!cut) return material;
+  if (!clipped.has(cut)) clipped.set(cut, new Map());
+  const cache = clipped.get(cut);
+  if (!cache.has(material)) {
+    const m = material.clone();
+    m.clippingPlanes = [cut];
+    m.clipShadows = true;
+    m.side = THREE.DoubleSide;
+    cache.set(material, m);
+  }
+  return cache.get(material);
+}
+const pbr = (color, metalness, roughness, extra = {}) =>
+  new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
+const brush = getProceduralGrainTexture("brushed", 14);
+const aluminum = pbr("#C7D4DE", 0.69, 0.56, {roughnessMap: brush});
+const brushedEdge = pbr("#9AABBC", 0.62, 0.44);
+const polished = pbr("#EAF4FF", 0.84, 0.19);
+const steel = pbr("#63798A", 0.7, 0.34);
+const graphite = pbr("#303E4B", 0.62, 0.34);
+const carbon = pbr("#101821", 0.28, 0.43);
+const blade = pbr("#495F71", 0.66, 0.38);
+const copper = pbr("#E58649", 0.73, 0.47, {roughnessMap: brush});
+const brightCu = pbr("#FFAD69", 0.7, 0.28);
+const bronze = pbr("#994729", 0.65, 0.4);
+const gold = pbr("#FFC266", 0.76, 0.26);
+const pcb = pbr("#12645C", 0.32, 0.37);
+const wafer = pbr("#243866", 0.66, 0.25);
+const ceramic = pbr("#253240", 0.32, 0.36);
+const mint = new THREE.MeshBasicMaterial({color: C.data, toneMapped: false});
+const amber = new THREE.MeshBasicMaterial({color: "#FFAE63", toneMapped: false});
+
+function group(parent, x = 0, y = 0, z = 0) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  parent.add(g);
+  return g;
+}
+function part(parent, geometry, material, x, y, z, shadow = true) {
+  const obj = new THREE.Mesh(geometry, material);
+  obj.position.set(x, y, z);
+  obj.castShadow = obj.receiveShadow = shadow;
+  parent.add(obj);
+  return obj;
+}
+const cube = new THREE.BoxGeometry();
+const peg = new THREE.CylinderGeometry(0.5, 0.5, 1, 16);
+const temp = new THREE.Object3D();
+function batch(parent, material, items, geometry = cube, shadow = true) {
+  const obj = new THREE.InstancedMesh(geometry, material, items.length);
+  items.forEach(([x,y,z,w,h,d,yaw = 0, pitch = 0, roll = 0], i) => {
+    temp.position.set(x,y,z);
+    temp.scale.set(w,h,d);
+    temp.rotation.set(pitch,yaw,roll);
+    temp.updateMatrix();
+    obj.setMatrixAt(i, temp.matrix);
+  });
+  obj.castShadow = obj.receiveShadow = shadow;
+  parent.add(obj);
+  return obj;
+}
+function solid(parent, mat, x,y,z, w,h,d, shadow = true) {
+  const obj = part(parent, cube, mat, x,y,z, shadow);
+  obj.scale.set(w,h,d);
+  return obj;
+}
+// A machined blank in the XZ plane with clipped corners and optional through bores.
+function blank(w, h, d, chamfer, bevel, bores = []) {
+  const a = w/2 - bevel, b = d/2 - bevel, c = chamfer;
+  const shape = new THREE.Shape();
+  shape.moveTo(-a+c, -b);
+  for (const [x,y] of [[a-c,-b],[a,-b+c],[a,b-c],[a-c,b],[-a+c,b],[-a,b-c],[-a,-b+c]]) shape.lineTo(x,y);
+  shape.closePath();
+  for (const [x,z,r] of bores) {
+    const path = new THREE.Path();
+    path.absarc(x, -z, r + bevel, 0, TAU, true);
+    shape.holes.push(path);
+  }
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: h-2*bevel, bevelEnabled: bevel>0, bevelSize: bevel, bevelThickness: bevel,
+    bevelSegments: 2, curveSegments: 48,
+  });
+  return geo.translate(0,0,-h/2+bevel).rotateX(-Math.PI/2);
+}
+function plate(parent, mat, y, w,h,d, c = 0.12, b = 0.018) {
+  return part(parent, blank(w,h,d,c,b), mat, 0,y,0);
+}
+function ring(parent, mat, x,y,z, radius, gauge, arc = TAU) {
+  const obj = part(parent, new THREE.TorusGeometry(radius,gauge,8,88,arc), mat, x,y,z, false);
+  obj.rotation.x = -Math.PI/2;
+  return obj;
+}
+function fasteners(parent, mat, heads, diameter, cut) {
+  const bolts = heads.map(([x,y,z]) => [x,y,z,diameter,0.036,diameter]);
+  batch(parent, section(mat,cut), bolts, peg);
+  batch(parent, section(carbon,cut), bolts.map(([x,y,z]) =>
+    [x,y+0.019,z,diameter*0.49,0.004,diameter*0.49]), new THREE.CylinderGeometry(0.5,0.5,1,6), false);
+}
+
+const plinth = group(scene);
+const assembly = group(scene);
+const board = group(assembly), vias = group(assembly), interposer = group(assembly);
+const silicon = group(assembly), cooler = group(assembly), shroud = group(assembly);
+const cutBoard = m => section(m, packageCut);
+const cutTop = m => section(m, lidCut);
+const cutCold = m => section(m, coldCut);
+
+// Low, satin turntable. The top facet receives a reduced-resolution planar reflection.
+const deck = pbr("#203343", 0.41, 0.49);
+plate(plinth, graphite, -0.244, 9.92,0.15,5.18,0.46,0.04);
+plate(plinth, steel, -0.165, 10.02,0.04,5.27,0.49,0.009);
+plate(plinth, deck, -0.075, 10.06,0.15,5.31,0.5,0.035);
+const reflection = new THREE.WebGLRenderTarget(480,270);
+const mirrorCam = new THREE.PerspectiveCamera();
+const mirrorMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: { tReflection: {value: reflection.texture} },
+  vertexShader: `
+    varying vec4 projected;
+    varying vec2 vPlate;
+    void main() {
+      vPlate = position.xz;
+      projected = projectionMatrix * modelViewMatrix * vec4(position,1.);
+      gl_Position = projected;
+    }`,
+  fragmentShader: `
+    varying vec4 projected;
+    varying vec2 vPlate;
+    uniform sampler2D tReflection;
+    void main() {
+      vec2 uv = projected.xy / projected.w * vec2(-.5,.5) + .5;
+      vec4 m = texture2D(tReflection,uv) * .4;
+      for (int i = 0; i < 6; i++) {
+        float a = float(i) * 1.0472;
+        m += .1 * texture2D(tReflection, uv + vec2(.003,.008)*vec2(cos(a),sin(a)));
+      }
+      // Tight occlusion under the PCB and a softer falloff on its bevelled lip.
+      vec2 d = abs(vPlate) - vec2(4.03, 2.0);
+      float shadow = 1. - smoothstep(.0,.57,length(max(d,0.)) + min(max(d.x,d.y),0.));
+      gl_FragColor = vec4(mix(m.rgb,vec3(.003,.008,.017),shadow),mix(.17*m.a,.72,shadow));
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+part(plinth, blank(9.98,0.002,5.23,0.5,0), mirrorMat, 0,0.0015,0,false);
+
+// Each lithography mask is drawn once. Long buses and tiled logic have different scales.
+function mask(kind) {
+  const sheet = document.createElement("canvas");
+  const die = kind === "die";
+  sheet.width = die ? 640 : 1536;
+  sheet.height = die ? 1024 : 768;
+  const g = sheet.getContext("2d");
+  const rand = createRng(kind);
+  const w = sheet.width, h = sheet.height;
+  function rect(color,x,y,width,height) {
+    g.fillStyle = color;
+    g.fillRect(x,y,width,height);
+  }
+  if (die) {
+    const colors = ["#3979AE","#5867C2","#3AADC2","#539BAB","#76D5CE","#A78EDC"];
+    rect("#172C4B",0,0,w,h);
+    for (let bank=0; bank<2; bank++) {
+      const x = 25+bank*312;
+      for (let row=0; row<8; row++) {
+        const y = row*122+26;
+        rect("#97DCD9",x,y,278,111);
+        rect("#19335D",x+3,y+3,272,105);
+        for (let i=0; i<6; i++) {
+          const u=x+8+44*i;
+          const ink=colors[(i+row+bank)%colors.length];
+          rect(ink,u,y+8,39,74);
+          for (let k=0;k<7;k++) rect("#234970",u+4,y+12+9*k,31,3);
+          rect(i%2 ? "#EEB676" : "#66DCDA",u,y+89,39,11);
+        }
+      }
+    }
+    for(let k=0;k<6;k++) rect("#DDCC9D",308+4*k,12,2,h-24);
+    for(let k=0;k<2;k++) {
+      g.strokeStyle = k ? "#7ADDBF" : "#E4BD77";
+      g.lineWidth = 4;
+      g.strokeRect(5+9*k,5+9*k,w-10-18*k,h-10-18*k);
+    }
+  } else {
+    const base = kind==="pcb";
+    rect(base ? "#09534D" : "#172840",0,0,w,h);
+    for(let j=0;j<10;j++) {
+      for(let i=0;i<18;i++) {
+        const x = i*88+6, y=j*82+4;
+        rect(base ? "#12675A" : "#394864",x,y,82,75);
+        rect(base ? "#0C4D48" : "#1B2F48",x+2,y+2,78,71);
+        for(let k=0;k<9;k++) {
+          rect(rand()<0.18 ? "#D5B473" : "#528B88", x+6+k*8, y+5, 3, 5);
+        }
+      }
+    }
+    for (const side of sides) {
+      for(let j=0;j<76;j++) {
+        const y=15+j*9.7, x=240+38*Math.sin(j*0.17);
+        const d = j < 38 ? 1 : -1;
+        g.strokeStyle = j%6 ? (base ? "#449E87" : "#84AAAF") : "#FACA78";
+        g.lineWidth = j%6 ? 1.6 : 3;
+        g.beginPath();
+        for (const [u,v] of [[710,y],[x+138,y],[x+48,y+90*d],[x,y+90*d],[x-62,y+28*d],[60,y+28*d]]) {
+          g.lineTo(w/2+side*u,v);
+        }
+        g.stroke();
+        rect("#FFCD75",w/2+side*60-4,y+24*d,8,8);
+      }
+    }
+  }
+  const map = new THREE.CanvasTexture(sheet);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  return map;
+}
+function print(parent, mat, x,y,z, w,d) {
+  const face = part(parent, new THREE.PlaneGeometry(w,d), mat, x,y,z,false);
+  face.rotation.x = -Math.PI/2;
+  face.receiveShadow = true;
+}
+
+// Populated PCB, keyed edge, paired power stages, conductive paths and mounting feet.
+const posts = sides.flatMap(s => sides.map(r => [s*3.96,0.34,r*1.82]));
+batch(board, cutBoard(graphite), posts.map(([x,,z])=>[x,0.08,z,0.35,0.16,0.35]), peg);
+plate(board, cutBoard(pcb), 0.24, 8.54,0.16,4.36,0.19);
+plate(board, cutBoard(gold), 0.252, 8.55,0.021,4.37,0.19,0.004);
+print(board,cutBoard(pbr("#FFFFFF",0.35,0.34,{map:mask("pcb")})),0,0.322,0,8.3,4.06);
+fasteners(board, polished, posts, 0.235, packageCut);
+const packages = [], terminals = [], pins = [], caps = [], capLids = [];
+for(const s of sides) {
+  for(let i=0; i<8; i++) {
+    const z = -1.42+i*0.4;
+    packages.push([s*3.45,0.48,z,0.44,0.305,0.315]);
+    terminals.push([s*3.45,0.64,z,0.37,0.016,0.25]);
+    caps.push([s*3.962,0.51,z,0.274,0.369,0.274]);
+    capLids.push([s*3.962,0.7,z,0.25,0.02,0.25]);
+    for (const a of sides) pins.push([s*3.45+a*0.23,0.36,z,0.056,0.072,0.26]);
+  }
+  for(let i=0;i<15;i++) {
+    const x = -2.87+i*0.41;
+    packages.push([x,0.418,1.91*s,0.275,0.18,0.2]);
+    for(const a of sides) terminals.push([x+a*0.14,0.418,1.91*s,0.06,0.19,0.21]);
+  }
+  // Two recessed multi-pin sockets at the front edge.
+  const x=2.4*s;
+  packages.push([x,0.53,2.021,1.32,0.41,0.48]);
+  terminals.push([x,0.53,2.268,1.17,0.304,0.016]);
+  packages.push([x,0.53,2.284,1.09,0.225,0.024]);
+  for(let i=0;i<9;i++) for (const a of sides) pins.push([x+(i-4)*0.116,0.53+a*0.05,2.302,0.068,0.045,0.028]);
+}
+batch(board,cutBoard(carbon),packages);
+batch(board,cutBoard(aluminum),terminals);
+batch(board,cutBoard(graphite),caps,peg);
+batch(board,cutBoard(polished),capLids,peg);
+batch(board,cutBoard(gold),pins);
+batch(board,cutBoard(mint),sides.map(s=>[s*3.286,0.405,2.182,0.122,0.054,0.027]),cube,false);
+batch(board,cutBoard(graphite),sides.map(s=>[s*3.286,0.405,2.094,0.222,0.164,0.16]));
+batch(board,cutBoard(steel),sides.flatMap(s=>sides.map(r=>[s*4.064,0.568,r*1.784,0.27,0.496,0.27])),peg);
+solid(board,cutBoard(pcb),0,0.24,2.238,2.92,0.135,0.2);
+batch(board,cutBoard(gold),series(32,i=>[(i-15.5)*0.087,0.255,2.268,0.06,0.114,0.152])
+  .filter((_,i)=>i!==8));
+
+// The gold barrels move as a field. Their contact pads stay registered to the interposer.
+const barrels = [], pads = [];
+for (let ix=0;ix<31;ix++) for (let iz=0;iz<15;iz++) {
+  const x = (ix-15)*0.189, z = (iz-7)*0.202;
+  barrels.push([x,0.405,z,0.096,0.17,0.096]);
+  pads.push([x,0.494,z,0.137,0.018,0.137]);
+}
+batch(vias,cutBoard(gold),barrels,peg);
+batch(interposer,cutBoard(gold),pads,peg,false);
+plate(interposer,cutBoard(wafer),0.56,6.16,0.132,3.32,0.12,0.02);
+plate(interposer,cutBoard(gold),0.562,6.163,0.014,3.323,0.12,0.003);
+print(interposer,cutBoard(pbr("#FFFFFF",0.52,0.32,{map:mask("bus")})),0,0.628,0,5.98,3.14);
+const contacts = [];
+for (const s of sides) for (let i=0; i<40; i++) {
+  const x=(i-19.5)*0.146;
+  contacts.push([x,0.637,1.503*s,0.077,0.017,0.131]);
+}
+batch(interposer,cutBoard(gold),contacts,cube,false);
+
+// Both logic dies and all eight memory stacks have flush upper thermal interfaces.
+const dieMap = mask("die");
+const reticle = cutBoard(pbr("#DEEFF5",0.53,0.36,{
+  map: dieMap, emissive: "#B7DFFF", emissiveMap: dieMap, emissiveIntensity: 0.34,
+}));
+const memory = [], laminae = [], memoryTops = [], lands = [], feet = [];
+for (const s of sides) {
+  const x = s*0.874;
+  const chip = group(silicon,x);
+  plate(chip,cutBoard(gold),0.681,1.668,0.075,2.63,0.056,0.012);
+  plate(chip,cutBoard(wafer),0.819,1.627,0.22,2.59,0.05,0.02);
+  plate(chip,cutBoard(polished),0.941,1.62,0.028,2.58,0.046,0.006);
+  print(chip,reticle,0,0.957,0,1.56,2.502);
+  for(let j=0;j<4;j++) {
+    const mx=2.407*s, z=(j-1.5)*0.705;
+    lands.push([mx,0.67,z,0.91,0.052,0.632]);
+    for(let i=0;i<8;i++) {
+      memory.push([mx,0.709+0.029*i,z,0.844,0.024,0.576]);
+      laminae.push([mx,0.722+0.029*i,z,0.839,0.005,0.57]);
+    }
+    memoryTops.push([mx,0.943,z,0.865,0.03,0.59]);
+    // Satin passivation stripes on the memory lids.
+    for(let k=0;k<3;k++) laminae.push([mx-0.277+k*0.071,0.963,z+0.144,0.04,0.004,0.113,-0.32]);
+    for (let i=0;i<6;i++) feet.push([mx+(i-2.5)*0.13,0.643,z+0.25,0.067,0.034,0.07]);
+  }
+  for (let i=0;i<12;i++) feet.push([x+(i-5.5)*0.132,0.643,1.24,0.073,0.034,0.075]);
+}
+batch(silicon,cutBoard(gold),lands.concat(feet));
+batch(silicon,cutBoard(ceramic),memory);
+batch(silicon,cutBoard(aluminum),laminae,cube,false);
+// The lapped cap and perimeter seal pick up separate light bands at grazing angles.
+const unitBlank = (w,h,d,c,b) => blank(w,h,d,c,b).scale(1/w,1/h,1/d);
+batch(silicon,cutBoard(steel),memoryTops,unitBlank(0.865,0.03,0.59,0.046,0.007));
+batch(silicon,cutBoard(graphite),memoryTops.map(([x,,z])=>
+  [x,0.959,z,0.773,0.006,0.494]),unitBlank(0.773,0.006,0.494,0.04,0.002),false);
+
+
+// UV.x on TubeGeometry is arc length normalized by Three's curve sampler.
+// A bright leading edge and a long, soft tail travel at constant distance per second.
+const paths = {
+  liquid: { value: 1 }, memory: { value: 0 }, traces: { value: 0 }, thermal: { value: 0 },
+  air: { value: 0 },
+};
+const flowVertex = `
+  varying vec2 coord;
+  varying vec3 n, eye;
+  void main() {
+    coord = uv;
+    n = normalMatrix * normal;
+    vec4 p = modelViewMatrix * vec4(position,1.);
+    eye = -p.xyz;
+    gl_Position = projectionMatrix * p;
+  }`;
+const flowFragment = `
+  varying vec2 coord;
+  varying vec3 n, eye;
+  uniform float time, strength, offset, count, rate, halo, liquid, air;
+  uniform vec3 a, b;
+  void main() {
+    float u = coord.x;
+    float head = fract(u*count - time*rate + offset);
+    float pulse = smoothstep(.53,.97,head) * (1.-smoothstep(.948,1.,head));
+    float facing = clamp(dot(normalize(n),normalize(eye)),0.,1.);
+    float fresnel = pow(1.-facing,2.);
+    float sheen = pow(max(dot(normalize(n),normalize(vec3(-.32,.76,.57))),0.),22.);
+    // Desaturate through a warm center instead of mixing red and blue into purple.
+    vec3 dye = mix(a,b,smoothstep(.36,.66,u));
+    if (liquid > .5) {
+      vec3 warm = vec3(1.,.65,.24);
+      dye = mix(mix(a,warm,smoothstep(.39,.54,u)),b,smoothstep(.54,.68,u));
+    }
+    vec3 base = dye * (.23 + .64*facing + .29*fresnel);
+    vec3 core = base + pulse*(.38 + .48*dye) + liquid*(.44*sheen+.26*fresnel);
+    vec3 light = mix(core, dye, halo);
+    float alpha = mix(1., (.085 + .22*pulse)*facing*facing, halo);
+    if (air > .5) {
+      alpha *= (.13 + .85*pulse)*smoothstep(.0,.1,u)*(1.-smoothstep(.84,1.,u));
+    }
+    gl_FragColor = vec4(light, strength * alpha);
+    #include <colorspace_fragment>
+  }`;
+function artery(parent, points, radius, mode, start, end, count, rate, offset=0) {
+  const path = new THREE.CatmullRomCurve3(points.map(p=>new V(...p)));
+  const liquid = mode==="liquid";
+  for (const halo of [false,true]) {
+    const shader = new THREE.ShaderMaterial({
+      vertexShader: flowVertex, fragmentShader: flowFragment,
+      uniforms: {
+        time: clock, strength: paths[mode], offset: {value:offset},
+        count: {value:count}, rate: {value:rate}, halo: {value:+halo}, liquid: {value:+liquid},
+        air: {value:+(mode==="air")},
+        a: {value:new THREE.Color(start)}, b: {value:new THREE.Color(end)},
+      },
+      transparent: halo || !liquid, depthWrite: !halo && liquid,
+      blending: halo ? THREE.AdditiveBlending : THREE.NormalBlending,
+    });
+    const geo = new THREE.TubeGeometry(path, liquid ? 400 : 48, radius*(halo ? (liquid?1.4:2.85) : 1), liquid ? 24:10);
+    const obj = part(parent,geo,shader,0,0,0,false);
+    obj.renderOrder = halo ? 3 : 2;
+  }
+}
+
+// Memory traffic is drawn just above the passivation layer so the paths remain legible.
+const buses = group(silicon);
+for (const s of sides) for (let j=0; j<4; j++) {
+  const z=(j-1.5)*0.705;
+  artery(buses, [
+    [2.405*s,0.964,z],[2.06*s,0.999,z],[1.82*s,1.006,z],
+    [1.57*s,0.997,z],[1.316*s,0.99,z*0.74],[0.99*s,0.989,z*0.74],[0.72*s,0.964,z*0.74],
+  ],0.021,"memory","#16EAAA","#63F1FF",1.48,1.25,j*0.18);
+}
+// Bond landings terminate the luminous paths, even when the pulses are between pads.
+const bondPads = sides.flatMap(s=>series(4,i=>{
+  const z=(i-1.5)*0.705;
+  return [[s*2.405,0.966,z,0.133,0.012,0.133],[s*0.72,0.961,z*0.74,0.108,0.011,0.108]];
+}).flat());
+batch(silicon,cutBoard(gold),bondPads,peg,false);
+batch(silicon,cutBoard(carbon),bondPads.map(([x,y,z,w])=>[x,y+0.007,z,w*0.71,0.008,w*0.71]),peg,false);
+// Drop the near lanes onto the interposer and return through the logic pads.
+// Local y runs from the routing surface (0) to the underside of the dies (1).
+const links = group(assembly);
+for(const s of sides) for(const lane of [0,1]) {
+  const x = s*(2.28+lane*0.23), end = s*(1.39-lane*0.285);
+  const z = 1.334+lane*0.107;
+  artery(links,[
+    [x,1,1.264],[x,0.31,1.264],[x-0.066*s,0.099,z],[x-0.22*s,0.075,z],
+    [end+0.2*s,0.075,z],[end+0.066*s,0.099,z],[end,0.31,1.24],[end,1,1.24],
+  ],0.024,"traces","#15E595","#4EFFFF",2.04,1.71,lane*0.33);
+}
+// The thermal diagram spans the actual gap, with neither end sliding on its parent.
+const heat = group(assembly);
+for(const s of sides) for(const dx of [-0.36,0.36]) {
+  const x = s*(0.88+dx);
+  artery(heat,[[x,0,0.42],[x,0.24,0.42],[x*1.24,0.78,0.35],[x*1.28,1,0.35]],
+    0.042,"thermal","#FF6022","#FFB141",1.23,1.09,dx+s*0.1);
+}
+
+// Air leaves the outside of the inlet, skirts the manifold, then washes over the
+// power stages. The normalized height stretches with the fan deck in portrait.
+const air = group(assembly);
+for(const s of sides) for (let lane=0;lane<3;lane++) {
+  const dx=lane*0.177, z=1.39-lane*0.21;
+  artery(air,[
+    [s*(2.82+dx),1,0.76-dx],[s*(3.48+dx),0.921,1.09-dx],
+    [s*(4.24+dx),0.826,1.51],[s*(4.42+dx),0.635,1.84+dx*0.33],
+    [s*(4.13+dx),0.29,1.73],[s*(3.64+dx),0.106,z],[s*3.45,0,z-0.18],
+  ],0.021,"air","#9BD6FE","#BEF3FF",2.44,1.58,lane*0.116);
+}
+
+// Copper sandwich, sealed lower spreader, wet fin banks and removable manifold lid.
+plate(cooler,bronze,1.018,7.88,0.118,3.71,0.23,0.024);
+plate(cooler,brightCu,1.094,7.96,0.041,3.78,0.24,0.012);
+plate(cooler,copper,1.134,7.94,0.064,3.76,0.24,0.014);
+const fins = [], edges = [];
+function finBank(cx,z,width,depth,count) {
+  const pitch = width/count;
+  for(let i=0;i<count;i++) {
+    const x = cx - width/2+(i+0.5)*pitch;
+    fins.push([x,1.361,z,pitch*0.55,0.393,depth]);
+    edges.push([x,1.565,z,pitch*0.55,0.016,depth]);
+  }
+}
+finBank(0,-0.78,6.89,1.42,61);
+finBank(0,1.588,7.36,0.37,65);
+finBank(-0.29,0.43,6.11,0.155,56);
+finBank(0.29,0.93,6.11,0.155,56);
+// Form each top shoulder with a rolled edge. Preserve the narrow air gaps.
+batch(cooler,copper,fins,unitBlank(0.061,0.393,0.37,0.009,0.007));
+batch(cooler,brightCu,edges,cube,false);
+batch(cooler,bronze,[
+  [0,1.36,-1.72,7.44,0.39,0.14],[0,1.243,1.813,7.35,0.159,0.061],
+  ...sides.map(s=>[s*3.665,1.34,-0.64,0.32,0.37,1.15]),
+],unitBlank(1.15,0.35,0.32,0.028,0.017));
+// Face of the header: crimped seams, inspection plugs, and two milled recesses.
+solid(cooler,brightCu,0,1.32,1.814,7.27,0.022,0.069);
+for(const s of sides) {
+  solid(cooler,bronze,s*1.866,1.242,1.845,3.037,0.056,0.014);
+  solid(cooler,copper,s*1.866,1.254,1.857,2.99,0.016,0.012);
+}
+const plugX=[-3.53,-0.17,0.17,3.53];
+batch(cooler,brightCu,plugX.map(x=>[x,1.24,1.85,0.097,0.038,0.097,0,Math.PI/2]),peg,false);
+batch(cooler,bronze,plugX.map(x=>[x,1.24,1.871,0.051,0.011,0.051,0,Math.PI/2]),
+  new THREE.CylinderGeometry(0.5,0.5,1,6),false);
+plate(cooler,cutCold(copper),1.617,7.94,0.088,3.75,0.22,0.018);
+fasteners(cooler,polished,sides.flatMap(s=>sides.map(r=>[s*3.68,1.668,r*1.55])),0.16,coldCut);
+
+const pipe = [
+  [-3.65,-1.322],[-4.32,-1.322],[-4.84,-1.18],[-5.085,-0.76],[-5.066,-0.293],[-4.79,0.092],[-4.28,0.18],
+  [-3.48,0.18],[0,0.18],[2.81,0.18],[3.064,0.245],[3.14,0.43],[3.064,0.615],[2.81,0.68],
+  [0,0.68],[-2.81,0.68],[-3.064,0.745],[-3.14,0.93],[-3.064,1.115],[-2.81,1.18],
+  [0,1.18],[3.45,1.18],[4.236,1.18],[4.78,1.025],[5.088,0.547],[5.1,-0.54],
+  [4.83,-1.103],[4.3,-1.322],[3.65,-1.322],
+].map(([x,z])=>[x,1.362,z]);
+artery(cooler,pipe,0.14,"liquid","#0BB7FF","#FF4614",10,1.51);
+// Hex unions with retaining bands and elastomer seals around all four connections.
+const ferrules=[], seals=[], nuts=[], bands=[];
+for(const s of sides) for(const z of [-1.322,s<0 ? 0.18 : 1.18]) {
+  const collar=(x,r,w)=>[x*s,1.362,z,r,w,r,0,0,Math.PI/2];
+  nuts.push(collar(3.956,0.521,0.302));
+  ferrules.push(collar(4.206,0.388,0.26),collar(3.728,0.375,0.154));
+  seals.push(collar(4.131,0.416,0.044),collar(4.293,0.421,0.057));
+  bands.push(collar(4.228,0.398,0.042),collar(3.776,0.411,0.039));
+}
+batch(cooler,polished,ferrules,peg);
+batch(cooler,carbon,seals,peg);
+batch(cooler,steel,nuts,new THREE.LatheGeometry(
+  [[0,-0.5],[0.417,-0.5],[0.5,-0.38],[0.5,0.38],[0.417,0.5],[0,0.5]]
+    .map(([r,y])=>new THREE.Vector2(r,y)),6));
+batch(cooler,gold,bands,peg);
+batch(cooler,graphite,ferrules.flatMap(([x,y,z])=>series(3,i=>
+  [x+(i-1)*0.033,y,z,0.394,0.013,0.394,0,0,Math.PI/2])),peg,false);
+const bounce = new THREE.PointLight("#FF6828",0,3.8,2);
+cooler.add(bounce);
+bounce.position.set(0,0.69,0.48);
+
+
+// Loft rounded airfoil sections along the sweep. Triangulating a flat profile
+// before twisting it leaves a fan of specular triangles across each blade.
+function impellerBlade() {
+  const geo = new THREE.BufferGeometry(), xyz=[], ix=[];
+  const sections=22, outline=16;
+  for(let i=0;i<=sections;i++) {
+    const t=i/sections;
+    const radius=0.39+1.2*t;
+    for(let j=0;j<outline;j++) {
+      const theta=TAU*j/outline, u=Math.cos(theta), v=Math.sin(theta);
+      const azimuth=0.34*t*t-0.074*t + 0.118*u - 0.024*v;
+      const y=0.118+0.043*t + (0.106-0.02*t)*u + 0.027*v + 0.036*(1-u*u);
+      xyz.push(radius*Math.cos(azimuth),y,-radius*Math.sin(azimuth));
+      if(i===0) continue;
+      const a=(i-1)*outline+j, b=(i-1)*outline+(j+1)%outline;
+      ix.push(a,b,a+outline,b,b+outline,a+outline);
+    }
+  }
+  // Duplicate the tip vertices to keep its cut face distinct from the airfoil.
+  const tip=xyz.length/3;
+  xyz.push(...xyz.slice(-outline*3));
+  for(let i=1;i<outline-1;i++) ix.push(tip,tip+i,tip+i+1);
+  geo.setIndex(ix);
+  geo.setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));
+  geo.computeVertexNormals();
+  return geo;
+}
+const holes = sides.map(s=>[s*2.055,0,1.702]);
+const rims = sides.map(s=>[s*2.055,0,1.626]);
+const casing = (w,h,d,c,b,bores,mat,y) =>
+  part(shroud,blank(w,h,d,c,b,bores),cutTop(mat),0,y,0);
+casing(8.59,0.315,4.137,0.36,0.034,rims,graphite,1.871);
+casing(8.62,0.064,4.168,0.36,0.014,holes,polished,2.052);
+casing(8.555,0.171,4.098,0.36,0.04,holes,aluminum,2.161);
+const rotors = [], sweepBlade=impellerBlade(), grille=[], shoulder=[], screws=[];
+for (const s of sides) {
+  const x = s*2.055;
+  const rotor = group(shroud,x,0,0);
+  rotors.push(rotor);
+  const cyl = (mat,r1,r2,h,y) =>
+    part(rotor,new THREE.CylinderGeometry(r1,r2,h,64),cutTop(mat),0,y,0);
+  cyl(carbon,0.548,0.477,0.091,1.766);
+  ring(rotor,cutTop(graphite),0,1.75,0,1.57,0.049);
+  batch(shroud,cutTop(graphite),series(7,i=>[x,1.75,0,1,1,1,i*TAU/7]),
+    new THREE.BoxGeometry(1.211,0.057,0.079).translate(1.037,0,0.044));
+  batch(rotor,cutTop(blade),series(21,i=>[0,1.845,0,1,1,1,i*TAU/21]),sweepBlade);
+  cyl(steel,0.442,0.514,0.383,1.949);
+  cyl(carbon,0.42,0.439,0.044,2.157);
+  cyl(aluminum,0.305,0.334,0.061,2.195);
+  cyl(graphite,0.242,0.242,0.014,2.232);
+  ring(rotor,cutTop(gold),0,2.178,0,0.367,0.019);
+  ring(rotor,cutTop(brushedEdge),0,2.212,0,0.315,0.011);
+  ring(rotor,cutTop(amber),0,2.242,0,0.201,0.012,TAU*0.36);
+  // Three inset vanes around a hexagonal spindle.
+  batch(rotor,cutTop(polished),series(3,i=>[0,2.244,0,1,1,1,i*TAU/3]),
+    new THREE.BoxGeometry(0.092,0.01,0.045).translate(0.102,0,0.018), false);
+  part(rotor,new THREE.CylinderGeometry(0.057,0.057,0.016,6),cutTop(gold),0,2.244,0);
+  ring(shroud,cutTop(carbon),x,2.097,0,1.659,0.055);
+  ring(shroud,cutTop(brightCu),x,2.149,0,1.664,0.023);
+  ring(shroud,cutTop(polished),x,2.221,0,1.735,0.022);
+  ring(shroud,cutTop(steel),x,2.246,0,1.776,0.011);
+  for (const start of [0.085,Math.PI+0.085]) {
+    const arc = ring(shroud,cutTop(polished),x,2.247,0,1.817,0.009,Math.PI-0.17);
+    arc.rotation.z=start;
+  }
+  for(const r of sides) {
+    screws.push([3.853*s,2.249,r*1.607],[0.575*s,2.249,r*1.688]);
+    for(let i=0;i<6;i++) shoulder.push([s*(3.157+i*0.108),2.248,r*1.773,0.053,0.012,0.257,-0.38*r*s]);
+    for(let i=0;i<19;i++) grille.push([s*(0.53+i*0.178),1.868,r*2.067,0.107,0.211,0.026,0,0,-0.22*s]);
+  }
+  for(let i=0;i<10;i++) shoulder.push([s*4.014,2.248,(i-4.5)*0.196,0.229,0.012,0.092,-0.32*s]);
+}
+fasteners(shroud,graphite,screws,0.181,lidCut);
+batch(shroud,cutTop(carbon),shoulder.concat(grille));
+plate(shroud,cutTop(graphite),2.258,0.504,0.057,4.04,0.096,0.015);
+batch(shroud,cutTop(carbon),series(14,i=>[0,2.288,(i-6.5)*0.245,0.363,0.012,0.127,-0.24]));
+batch(shroud,cutTop(brightCu),series(3,i=>[0,2.303,(i-1)*0.245,0.364,0.019,0.127,-0.24]));
+const guides = group(shroud,0,1.731);
+const guideSet = (y,d,h) => sides.flatMap(s=>sides.map(r=>[s*4.064,y,r*1.784,d,h,d]));
+batch(guides,cutTop(steel),guideSet(-0.415,0.191,1.0),peg);
+batch(guides,cutTop(graphite),guideSet(-0.216,0.262,0.47),peg);
+batch(guides,cutTop(polished),guideSet(-0.445,0.27,0.051),peg);
+batch(guides,cutTop(gold),guideSet(-0.831,0.199,0.034),peg);
+batch(shroud,cutTop(graphite),sides.map(s=>[s*4.086,1.861,0,0.334,0.369,3.46]));
+
+// Fill the cut edge rather than exposing a hollow shell. Each bore removes one
+// chord from the section. A thin bright land follows the moving cutting plane.
+const capControls = [];
+function cap(cut, parent, mat, x, y, width, height, depth, bore = 0, interval = 0, chamfer = 0) {
+  const face = solid(parent,mat,0,y,0,1,height,0.004,false);
+  capControls.push(() => {
+    const z = cut.constant;
+    const inset = Math.max(0,Math.abs(z)-depth/2+chamfer);
+    let lo = x-width/2+inset, hi = x+width/2-inset;
+    if (bore) {
+      const chord = Math.sqrt(Math.max(bore*bore-z*z,0));
+      const center = holes[1][0];
+      if (interval === -1) hi = -center-chord;
+      if (interval === 0) { lo = -center+chord; hi = center-chord; }
+      if (interval === 1) lo = center+chord;
+    }
+    face.visible = Math.abs(z)<depth/2 && hi>lo;
+    face.scale.x = Math.max(hi-lo,0.001);
+    face.position.set((lo+hi)/2,y,z+0.002);
+  });
+}
+for(const slot of [-1,0,1]) {
+  const shell = (mat,y,w,h,d,bore) =>
+    cap(lidCut,shroud,mat,0,y,w,h,d,bore,slot,0.36);
+  shell(graphite,1.862,8.58,0.293,4.13,1.626);
+  shell(brightCu,2.015,8.58,0.013,4.13,1.626);
+  shell(polished,2.051,8.617,0.059,4.153,1.702);
+  shell(brushedEdge,2.154,8.552,0.147,4.087,1.702);
+  shell(aluminum,2.235,8.516,0.015,4.062,1.702);
+}
+// A row of recessed cooling slots follows the section up to the bore wall.
+const sectionGrille = group(shroud);
+batch(sectionGrille,carbon,grille.filter(a=>a[2]>0).map(([x,y,,w,h,d,,,r])=>
+  [x,y,0,w,h,d,0,0,r]),cube,false);
+cap(lidCut,shroud,graphite,0,2.257,0.479,0.054,3.95);
+cap(coldCut,cooler,brightCu,0,1.617,7.88,0.084,3.66);
+function laminate(parent,base,w,y,d,strata) {
+  let edge=y;
+  for(const [height,mat=base] of strata) {
+    cap(packageCut,parent,mat,0,edge+height/2,w,height,d,0,0,0.15);
+    edge+=height;
+  }
+}
+laminate(board,pcb,8.53,0.16,4.34,[[0.044],[0.012,gold],[0.046],[0.012,gold],[0.046]]);
+laminate(interposer,wafer,6.15,0.494,3.31,[[0.026],[0.012,gold],[0.054,steel],[0.012,gold],[0.028]]);
+for(const s of sides) {
+  cap(packageCut,silicon,gold,s*0.874,0.681,1.66,0.075,2.59);
+  cap(packageCut,silicon,wafer,s*0.874,0.828,1.611,0.217,2.55);
+  cap(packageCut,silicon,polished,s*0.874,0.942,1.611,0.028,2.54);
+}
+
+
+// Mechanical tracks share the same zero datum. In portrait the spacers travel farther.
+function articulate(t, portrait) {
+  // Let the surrounding tiers dissolve before the lens passes through them.
+  // Both passes share the same camera, pose, phase and depth-tested package.
+  const isolate = smoothstep(11.97,12.57,t)*(1-smoothstep(18.74,19.33,t));
+  const zoom = smootherstep(12.46,13.79,t)*(1-smootherstep(17.62,18.85,t));
+  const open = smootherstep(3.25,5.26,t);
+  const expose = smootherstep(19.26,21.23,t);
+  const rise = (start, stop, travel) => travel*(portrait ? 1.66 : 1)*smootherstep(start,stop,t);
+  shroud.position.y = rise(7.75,10.17,3.25);
+  cooler.position.y = rise(8.05,10.32,2.23);
+  const inspect = smootherstep(14.81,16.82,t);
+  interposer.position.y = rise(8.48,10.64,0.618);
+  vias.position.y = lerp(rise(8.72,10.8,0.31),interposer.position.y,zoom);
+  silicon.position.y = lerp(rise(8.25,10.5,1.095),
+    interposer.position.y + (portrait ? 1.21 : 1)*(0.29+0.55*inspect),zoom);
+  shroud.visible = cooler.visible = board.visible = plinth.visible = isolate<1;
+  guides.scale.y = 1-0.99*smoothstep(7.67,9.07,t);
+  guides.visible = t<9.07;
+  // Clear both impellers completely on the fluid shot. In the return move cut
+  // only the fascia, keeping the spinning blades and their throat rings intact.
+  lidCut.constant = 2.12 - 3.98*open*(1-smootherstep(8.41,10.02,t)) - 0.36*expose;
+  sectionGrille.visible = lidCut.constant<2.046 && lidCut.constant>1.648;
+  sectionGrille.position.z = lidCut.constant+0.001;
+  coldCut.constant = 2.1 - 3.68*smootherstep(3.64,5.57,t);
+  packageCut.constant = lerp(2.44,0.705,expose);
+  capControls.forEach(update => update());
+
+  // Keep blade passage below the temporal Nyquist limit at 30 fps.
+  rotors[0].rotation.y = -TAU*(0.51*t+0.16*Math.sin(0.67*t));
+  rotors[1].rotation.y = -TAU*(0.56*t+0.12*Math.sin(0.79*t)+0.25);
+  clock.value = t;
+  paths.air.value = smoothstep(9.22,10.28,t)*(1-smoothstep(11.61,12.04,t));
+  air.visible = paths.air.value>0;
+  air.position.y = 0.648;
+  air.scale.y = shroud.position.y+1.73-air.position.y;
+  const signal = smoothstep(12.07,13.22,t)*(1-smoothstep(17.91,18.67,t));
+  paths.memory.value = signal*(1-0.76*inspect);
+  buses.visible = paths.memory.value>0;
+  paths.traces.value = signal*(0.14+0.86*inspect);
+  links.visible = paths.traces.value>0;
+  links.position.y = interposer.position.y+0.629;
+  links.scale.y = Math.max(0.001,silicon.position.y-interposer.position.y);
+  paths.thermal.value = smoothstep(19.04,19.61,t);
+  heat.visible = paths.thermal.value>0;
+  heat.position.y = silicon.position.y+0.96;
+  heat.scale.y = Math.max(0.001,cooler.position.y-silicon.position.y);
+  bounce.intensity = heat.visible ? (1.48+0.41*Math.sin(6.8*t))*paths.thermal.value : 0;
+  reticle.emissiveIntensity = 0.31+0.14*paths.memory.value;
+  return { isolate, zoom, open };
+}
+
+// Project the corners of each tier into a camera basis. Fit the union, including
+// perspective foreshortening, then shift the film back to balance the margins.
+const target = new V();
+function frame(st, t, shot) {
+  const {W,H,safe,isPortrait:p} = st;
+  const { zoom, open } = shot;
+  const wide = smootherstep(7.46,10.26,t);
+  const slide = smoothstep(12.21,19.37,t);
+  const settle = smootherstep(18.66,22.92,t);
+  // Lay the long axis diagonally across the phone during the package insert.
+  // Begin the orbit while the surrounding layers are still pulling away.
+  const yaw = p
+    ? -51+85*smoothstep(-0.26,7.78,t)-34*smoothstep(7.09,11.12,t)
+      +48*smootherstep(11.1,14.66,t)-32*smoothstep(14.64,19.19,t)-27*settle
+    : -32+54*smoothstep(-0.63,7.86,t)-39*smoothstep(7.25,12.97,t)
+      +33*slide-27*settle;
+  const wideTilt = p ? 46+14*smoothstep(2.16,6.95,t)-39*wide
+    : 30+17*smoothstep(2.16,6.95,t)-30*wide;
+  const tilt = lerp(wideTilt,(p ? 63 : 50)-22*smootherstep(14.52,17.88,t),zoom)+0.55*settle;
+  const width = p ? safe.w-22 : lerp(safe.w-98,1156,smoothstep(2.78,4.84,t));
+  const height = p ? 964 : lerp(674,794,open);
+  const centerY = p ? safe.y+safe.h*lerp(0.52,0.488,open) : lerp(570,512,open);
+  const a = rad(yaw), e = rad(tilt);
+  const back = new V(Math.sin(a)*Math.cos(e),Math.sin(e),Math.cos(a)*Math.cos(e));
+  const right = new V(Math.cos(a),0,-Math.sin(a));
+  const up = new V().crossVectors(back,right);
+  target.set(0,lerp((shroud.position.y+2.01)*0.5,
+    0.64+(silicon.position.y+interposer.position.y)*0.5,zoom),0);
+  const envelope = [];
+  function tier(x, y0, y1, z) {
+    for(const sx of sides) for(const sy of [y0,y1]) for(const sz of sides) {
+      const v = new V(sx*x,sy,sz*z).sub(target);
+      envelope.push([v.dot(right),v.dot(up),v.dot(back)]);
+    }
+  }
+  // Morph the framing envelope, keeping both the truck and lens change continuous.
+  function fit(wideBox,detailBox) {
+    tier(...wideBox.map((x,i)=>lerp(x,detailBox[i],zoom)));
+  }
+  const packageBox = [3.08,0.32+vias.position.y,0.65+interposer.position.y,1.66];
+  fit([5.03,-0.32,0,2.655],packageBox);
+  fit([4.32,1.7+shroud.position.y,2.32+shroud.position.y,2.09],
+    [2.87,0.625+silicon.position.y,1.046+silicon.position.y,1.405]);
+  fit([5.31,1.12+cooler.position.y,1.62+cooler.position.y,1.54],packageBox);
+  camera.fov = (p ? 36 : 21)+3*zoom;
+  const focal = H/(2*Math.tan(rad(camera.fov)/2));
+  let distance = focal*lerp(11,6.8,zoom)/width;
+  // Ease the changeover between bounding corners as the orbit crosses a face.
+  const upper = (a,b) => Math.max(a,b)+Math.max(0,36-Math.abs(a-b))**2/144;
+  let left, top, bottom, rightEdge;
+  for(let n=0;n<5;n++) {
+    left=top=Infinity;
+    bottom=rightEdge=-Infinity;
+    for(const [x,y,z] of envelope) {
+      const k = focal/(distance-z);
+      left = -upper(-left,-x*k);
+      rightEdge = upper(rightEdge,x*k);
+      top = -upper(-top,y*k);
+      bottom = upper(bottom,-y*k);
+    }
+    if(n<4) distance *= upper((rightEdge-left)*1000/width,(bottom-top)*1000/height)/1000;
+  }
+  camera.position.copy(target).addScaledVector(back,distance);
+  camera.lookAt(target);
+  camera.setViewOffset(W,H,(rightEdge+left)/2,(top+bottom)/2+H/2-centerY,W,H);
+  camera.updateMatrixWorld(true);
+}
+function reflect(st) {
+  // Only the populated board is visible at grazing incidence on the narrow lip.
+  const {W,H} = st;
+  reflection.setSize(W/4,H/4);
+  mirrorCam.copy(camera);
+  mirrorCam.position.y *= -1;
+  mirrorCam.up.set(0,-1,0);
+  mirrorCam.lookAt(0,-target.y,0);
+  mirrorCam.setViewOffset(W,H,-camera.view.offsetX,camera.view.offsetY,W,H);
+  const hidden = [plinth,vias,interposer,silicon,cooler,shroud,heat,links,air].filter(g=>g.visible);
+  hidden.forEach(g=>g.visible=false);
+  renderer.shadowMap.enabled = false;
+  renderer.setRenderTarget(reflection);
+  renderer.render(scene,mirrorCam);
+  renderer.setRenderTarget(null);
+  renderer.shadowMap.enabled = true;
+  hidden.forEach(g=>g.visible=true);
+}
+// Paint the same seamless sweep behind both exposures of the package transition.
+const insert = document.createElement("canvas");
+function backdrop(ctx,W,H) {
+  ctx.save();
+  ctx.translate(W/2,H*0.47);
+  ctx.scale(W,H);
+  const sky = ctx.createRadialGradient(0.025,-0.09,0.01,0,0,0.706);
+  sky.addColorStop(0,"#38566E");
+  sky.addColorStop(0.44,"#1B3145");
+  sky.addColorStop(0.79,"#0D1928");
+  sky.addColorStop(1,"#070E18");
+  ctx.fillStyle=sky;
+  ctx.fillRect(-0.5,-0.47,1,1);
+  const light = ctx.createRadialGradient(0.35,-0.22,0,0.35,-0.22,0.48);
+  light.addColorStop(0,"rgba(113,182,222,0.107)");
+  light.addColorStop(1,"rgba(63,113,159,0)");
+  ctx.fillStyle=light;
+  ctx.fillRect(-0.5,-0.47,1,1);
+  ctx.restore();
+}
+function photograph(st, {isolate}) {
+  const {W,H,ctx} = st;
+  if(world.canvas.width!==W || world.canvas.height!==H) renderer.setSize(W,H,false);
+  if(isolate<1) reflect(st);
+  renderer.render(scene,camera);
+  backdrop(ctx,W,H);
+  if (isolate<1) {
+    const center = new V(0,-0.33,0).project(camera);
+    const a = new V(-5,-0.33,0).project(camera);
+    const b = new V(5,-0.33,0).project(camera);
+    const far = new V(0,-0.33,-2.65).project(camera);
+    const near = new V(0,-0.33,2.65).project(camera);
+    ctx.save();
+    ctx.translate(W*(0.5+center.x*0.5),H*(0.5-center.y*0.5)+10);
+    ctx.transform((b.x-a.x)*W*0.32,(a.y-b.y)*H*0.32,(near.x-far.x)*W*0.36,(far.y-near.y)*H*0.36,0,0);
+    const shadow = ctx.createRadialGradient(0,0,0.1,0,0,1);
+    shadow.addColorStop(0,"rgba(2,7,14,0.92)");
+    shadow.addColorStop(0.68,"rgba(2,7,14,0.69)");
+    shadow.addColorStop(1,"rgba(2,7,14,0)");
+    ctx.fillStyle=shadow;
+    ctx.fillRect(-1,-1,2,2);
+    ctx.restore();
+  }
+  ctx.drawImage(world.canvas,0,0,W,H);
+  if (isolate>0 && isolate<1) {
+    if(insert.width!==W || insert.height!==H) {insert.width=W;insert.height=H;}
+    const detail = insert.getContext("2d");
+    detail.clearRect(0,0,W,H);
+    backdrop(detail,W,H);
+    const outside = [plinth,board,cooler,shroud,air,heat].filter(g=>g.visible);
+    outside.forEach(g=>g.visible=false);
+    renderer.render(scene,camera);
+    outside.forEach(g=>g.visible=true);
+    detail.drawImage(world.canvas,0,0,W,H);
+    ctx.save();
+    ctx.globalAlpha=isolate;
+    ctx.drawImage(insert,0,0);
+    ctx.restore();
+  }
+}
+
+
+// Project actual component coordinates. The outside two columns stay clear of
+// the hardware in landscape. In portrait each pair occupies its own top or foot rail.
+const sans = '"Helvetica Neue", Arial, sans-serif';
+const ink = {family:sans, color:C.white, shadowColor:"rgba(1,8,16,0.74)", shadowBlur:7};
+function leader(st, t, label, color, node, point, side, row, start, end, route="direct") {
+  const anim = smoothstep(start,start+0.33,t);
+  const alpha = smoothstep(start+0.045,start+0.24,t)*(1-smoothstep(end-0.19,end,t));
+  if (anim===0 || t>=end) return;
+  const {W,H,safe,isPortrait:p,ctx} = st;
+  const ndc = new V(...point).applyMatrix4(node.matrixWorld).project(camera);
+  const px = (1+ndc.x)*W/2, py = (1-ndc.y)*H/2;
+  const below = row>=0.5;
+  const x = side<0 ? safe.left+12 : safe.right-12;
+  const y = p ? safe.top+(below ? safe.h-287 : 229) : safe.top+safe.h*row;
+  const size = p ? 41 : 30;
+  const span = p ? 360 : 252;
+  const knee = x - side*span;
+  const tx = side<0 ? x : x-span;
+  const points = [[px,py]];
+  if(route==="dieEdge") {
+    const front = Math.min(packageCut.constant,1.38);
+    // Leave through the die-to-memory seam and follow the underside of the stack.
+    for (const x of [-1.79,-2.9]) {
+      const exit = new V(x,0.546,front).applyMatrix4(node.matrixWorld).project(camera);
+      points.push([W*(1+exit.x)/2,H*(1-exit.y)/2]);
+    }
+  }
+  // Turn in the negative space beside the hardware. A straight line from the
+  // lower portrait rail would run through the PCB, interposer and two dies.
+  if (p && (route==="side" || route==="dieEdge")) {
+    const gutter = x+side*8;
+    const [lastX,lastY]=points.at(-1);
+    const dy = (below ? 1 : -1)*Math.min(48,Math.abs(gutter-lastX)*0.24);
+    points.push([gutter,lastY+dy],[gutter,y]);
+  } else if (p) {
+    const port = Math.min(tx+span-38,Math.max(tx+38,px));
+    points.push([port,y+(below ? -92 : 92)],[port,y]);
+  } else {
+    if (route==="back") points.push([px+Math.abs(py-y)*0.79,y]);
+    else points.push([knee,y]);
+    points.push([x,y]);
+  }
+  const lengths=points.slice(1).map(([u,v],i)=>Math.hypot(u-points[i][0],v-points[i][1]));
+  const travel = lengths.reduce((a,b)=>a+b,0)*smoothstep(0,p?0.84:1,anim);
+  ctx.save();
+  ctx.globalAlpha = smoothstep(start,start+0.11,t)*(1-smoothstep(end-0.19,end,t));
+  ctx.lineCap="round";
+  ctx.lineJoin="round";
+  const draw = (width,stroke) => {
+    ctx.beginPath();
+    ctx.moveTo(px,py);
+    let left=travel;
+    for (let i=0;i<lengths.length && left>0;i++) {
+      const f=Math.min(1,left/Math.max(0.001,lengths[i]));
+      const [a,b]=points[i], [u,v]=points[i+1];
+      ctx.lineTo(lerp(a,u,f),lerp(b,v,f));
+      left-=lengths[i];
+    }
+    ctx.lineWidth=width;
+    ctx.strokeStyle=stroke;
+    ctx.stroke();
+  };
+  draw(p?6:4.75,"rgba(4,13,24,0.68)");
+  draw(p?3:2.25,color);
+  if (p) {
+    const s = smoothstep(0.78,1,anim);
+    const port = points.at(-1)[0];
+    ctx.fillStyle=color;
+    const a=Math.min(tx,port), b=Math.max(tx+span,port);
+    ctx.fillRect(lerp(port,a,s),y-1.5,(b-a)*s,3);
+  }
+  ctx.beginPath();
+  ctx.arc(px,py,(p?11:8.5)*smoothstep(0,0.3,anim),0,TAU);
+  ctx.fillStyle="#0D1823";
+  ctx.fill();
+  ctx.strokeStyle=color;
+  ctx.lineWidth=2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(px,py,(p?4.5:3.5)*smoothstep(0,0.3,anim),0,TAU);
+  ctx.fillStyle=color;
+  ctx.fill();
+  ctx.restore();
+  st.drawText(label,x,y+(p && below ? 54 : -15),{
+    ...ink, role:"component", size, weight:600, align:side<0?"left":"right",
+    letterSpacing:-0.48, maxWidth:span, alpha,
+  });
+}
+function annotate(st,t) {
+  const {safe,isPortrait:p} = st;
+  const titleAlpha = 1-smoothstep(2.89,3.54,t);
+  if(titleAlpha>0) {
+    const x=p ? st.W/2 : safe.left+12, y=safe.top+(p?134:68);
+    const align=p?"center":"left";
+    const lines=p?["Inside an AI","Superchip"]:["Inside an AI Superchip"];
+    lines.forEach((line,i)=>st.drawText(line,x,y+i*132,{
+      ...ink, role:"headline", size:p?124:76, weight:700, letterSpacing:p?-3.4:-2.2,
+      maxWidth:safe.w-28, alpha:titleAlpha, align,
+    }));
+    st.drawText("& Liquid-Cooled Compute Node",x+(p?0:2),y+(p?215:55),{
+      ...ink, role:"subtitle", size:p?50:42, weight:500, letterSpacing:-0.66, align,
+      color:"#B9DCED", maxWidth:safe.w-32, alpha:titleAlpha,
+    });
+  }
+  const label = (...args) => leader(st,t,...args);
+  if (t<8) {
+    label("Coolant supply",C.ice,cooler,[-5.085,1.479,-0.76],-1,0.26,4.45,7.91);
+    label("Warm return",C.heat,cooler,[5.1,1.479,-0.54],1,0.32,5.09,7.91);
+  } else if (t<13) {
+    label("Dual blowers",C.white,shroud,[-2.055,2.252,0],-1,0.216,9.41,12.07);
+    label("Vapor chamber",C.heat,cooler,[3.26,1.055,1.86],1,0.383,9.71,12.07,"side");
+    label("HBM3e memory",C.data,silicon,[-2.682,0.961,1.17],-1,0.612,10.06,12.07,"side");
+    label("Logic board",C.gold,board,[3.67,0.321,2.069],1,0.817,10.58,12.07);
+  } else if (t<18.5) {
+    label("HBM3e stacks",C.white,silicon,[-2.69,0.963,-1.06],-1,0.226,13.21,18.01);
+    label("GPU dies",C.ice,silicon,[1.034,0.958,-1.129],1,0.111,13.65,18.01,"back");
+    label("Tensor data",C.data,links,[-1.875,0.075,1.441],-1,0.715,15.31,18.01);
+    label("Interposer",C.gold,interposer,[2.51,0.565,1.659],1,0.784,15.75,18.01);
+  } else {
+    label("Aluminum shroud",C.white,shroud,[-3.886,2.247,0.43],-1,0.184,19.05,25);
+    label("Vapor chamber",C.heat,cooler,[3.26,1.055,1.86],1,0.414,19.24,21.31,"side");
+    label("Copper microfins",C.heat,cooler,[2.604,1.573,1.605],1,0.366,21.31,25,"side");
+    label("GPU dies",C.ice,silicon,[-1.49,0.958,0.628],-1,0.607,19.71,25,"dieEdge");
+    label("Gold microvias",C.gold,vias,[2.835,0.427,0.637],1,0.756,21.22,25,"side");
+  }
+  if(noCaptions) return;
+  const cue = captions.find(c=>t>=c.start && t<=c.end);
+  if(!cue) return;
+  const alpha = smoothstep(cue.start,cue.start+0.16,t)*(cue.end===24 ? 1 : 1-smoothstep(cue.end-0.16,cue.end,t));
+  const lines = p ? cue.lines : [cue.text];
+  lines.forEach((line,i)=>st.drawText(line,st.W/2,safe.bottom-(p?60+60*(lines.length-1-i):16),{
+    ...ink, size:p?49:36, weight:500, letterSpacing:-0.35,
+    role:"caption", maxWidth:safe.w-32, align:"center", alpha,
+  }));
+}
+
+stage.start((t,st) => {
+  const shot = articulate(t,st.isPortrait);
+  frame(st,t,shot);
+  photograph(st,shot);
+  annotate(st,t);
+});
+</script>
+</body>
+</html>

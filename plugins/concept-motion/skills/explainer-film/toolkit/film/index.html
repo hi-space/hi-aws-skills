@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>기어비에 따른 회전수 변화</title>
+<script type="importmap">{ "imports": { "three": "/node_modules/three/build/three.module.js" } }</script>
+</head>
+<body>
+<script type="module">
+/**
+ * Starter film: two gears, five seconds, both aspects. Change it into your own film.
+ *
+ * draw(t) is the whole film: it sets every position from t alone and keeps nothing from the frame before. The
+ * renderer asks for the frames in any order and gets the same picture for the same t.
+ */
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { createPhysicalWorld, drawPartName, drawPhysicalCaption, PhysicalMaterials, THREE } from "/core/runtime/physical-world.js";
+import { dress, Kit, V } from "/core/runtime/kit.js";
+import { Easing, lerp, smootherstep, TAU } from "/core/runtime/motion.js";
+
+const SMALL = 12, LARGE = 36; // teeth, so three turns of the small gear make one of the large
+const MODULE = 0.16; // size of a tooth; a gear's working radius is MODULE * teeth / 2
+const DISTANCE = (MODULE * (SMALL + LARGE)) / 2;
+
+const turns = (t) => 3 * smootherstep(0.4, 4.2, t); // of the small gear
+const whenTurned = (n) => { let t = 0; while (turns(t) < n - 1e-6) t += 1 / 240; return t; };
+
+const stage = new ExplainerStage({
+  id: "gear-starter",
+  duration: 5,
+  bgm: "editorial_pulse",
+  // Sounds follow the motion: one click for each turn of the small gear, a chime when the large one has made its turn.
+  events: [
+    { t: 0.4, sfx: "whoosh", gain: 0.6 },
+    { t: whenTurned(1), sfx: "click" },
+    { t: whenTurned(2), sfx: "click" },
+    { t: whenTurned(3), sfx: "chime" },
+  ],
+});
+
+const world = createPhysicalWorld("sunlit-concrete", { shadowSpan: 9, fov: 30, exposure: 0.92 });
+const { scene, camera } = world;
+scene.environmentIntensity = 0.55; // less light from everywhere, so the sun shapes the parts
+world.sun.position.set(-7, 13, 12);
+
+// ---------- the machine ----------
+function gear(teeth, holes) {
+  const r = (MODULE * teeth) / 2, step = TAU / teeth;
+  const shape = new THREE.Shape();
+  for (let i = 0; i < teeth; i++) // each tooth: root, tip, tip, root
+    [[-0.34, r - MODULE * 1.2], [-0.13, r + MODULE], [0.13, r + MODULE], [0.34, r - MODULE * 1.2]].forEach(([a, radius], k) => {
+      const angle = (i + a) * step;
+      shape[i || k ? "lineTo" : "moveTo"](Math.cos(angle) * radius, Math.sin(angle) * radius);
+    });
+  shape.closePath();
+  for (let i = 0; i < holes; i++)
+    shape.holes.push(new THREE.Path().absarc(Math.cos((i / holes) * TAU) * r * 0.58, Math.sin((i / holes) * TAU) * r * 0.58, r * 0.19, 0, TAU, true));
+  const body = new THREE.ExtrudeGeometry(shape, { depth: 0.6, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 2, curveSegments: 24 });
+  return new Kit()
+    .add("body", body.toNonIndexed().translate(0, 0, -0.3))
+    .cyl("body", 0, 0, 0.34, 0.5, 0.2, "z")
+    .cyl("steel", 0, 0, 0.42, 0.27, 0.3, "z")
+    .cyl("mark", r * 0.82, 0, 0.33, 0.1, 0.04, "z") // shows how far the gear has turned
+    .bake();
+}
+
+const BLUE = "#1F5FD6", ORANGE = "#E2731A";
+const steel = PhysicalMaterials.brushedMetal("#C9CED6", 0.8, 0.32);
+const enamel = (color) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.35 });
+const mark = new THREE.MeshStandardMaterial({ color: "#FFFFFF", roughness: 0.5 });
+
+// The board stands on the floor. In portrait it is turned, so the small gear sits above the large one.
+const board = new THREE.Group();
+board.rotation.z = stage.isPortrait ? Math.PI / 2 : 0;
+board.position.set(0, stage.isPortrait ? 4.8 : 3.6, 0);
+scene.add(board);
+dress(new Kit().box("body", 0, 0, -0.72, 9.6, 7.2, 0.4, 0.16).bake(), { body: PhysicalMaterials.stone("#39424F") }, board);
+dress(new Kit().cyl("steel", -SMALL * MODULE / 2, 0, -0.2, 0.17, 0.9, "z").cyl("steel", LARGE * MODULE / 2, 0, -0.2, 0.17, 0.9, "z").bake(), { steel }, board);
+
+const large = dress(gear(LARGE, 6), { body: enamel(BLUE), steel, mark }, board);
+const small = dress(gear(SMALL, 0), { body: enamel(ORANGE), steel, mark }, board);
+large.position.x = -SMALL * MODULE / 2;
+small.position.x = LARGE * MODULE / 2;
+
+// ---------- the film ----------
+stage.start((t) => {
+  small.rotation.z = TAU / SMALL / 2 - turns(t) * TAU; // half a tooth further, so a tooth meets a gap
+  large.rotation.z = (turns(t) * TAU * SMALL) / LARGE;
+
+  const push = Easing.easeInOutCubic(t / 5);
+  const [x, y, z] = stage.isPortrait ? [lerp(11, 7, push), 8, lerp(33, 32, push)] : [lerp(9.5, 6, push), lerp(6.4, 5.4, push), lerp(20, 19.6, push)];
+  camera.position.set(x, y, z);
+  camera.lookAt(0, stage.isPortrait ? 5 : 3.5, 0);
+  camera.updateMatrixWorld();
+  world.renderToStage(stage);
+
+  // Large type beside the machine; its line stays on the part while the camera moves. In portrait the line to the
+  // large gear ends on its left side, so it does not run across the small one.
+  const { left, right } = stage.safe, look = { y: stage.isPortrait ? 330 : 300, size: 96, termSize: 42 };
+  const on = (gear, x, y) => gear.getWorldPosition(V()).add(V(x, y, 0.5)); // a point of the gear that does not turn with it
+  drawPartName(stage, world, on(small, 0, 0), { ...look, name: `${turns(t).toFixed(1)}바퀴`, term: `톱니 ${SMALL}개`, color: ORANGE, x: right - 330 });
+  const spot = stage.isPortrait ? on(large, -2, 1) : on(large, 0, 0), done = (turns(t) * SMALL) / LARGE;
+  drawPartName(stage, world, spot, { ...look, name: `${done.toFixed(1)}바퀴`, term: `톱니 ${LARGE}개`, color: BLUE, x: left + 330, align: "right" });
+  stage.drawText(`기어비(Gear Ratio) ${LARGE / SMALL}:1`, left, stage.isPortrait ? 200 : 140, { size: 44, weight: 700, color: world.preset.inkPrimary });
+  drawPhysicalCaption(stage, "톱니는 하나씩 맞물립니다. 톱니 12개 기어가 세 번 회전하면 톱니 36개 기어는 한 번 회전합니다", world.preset);
+});
+</script>
+</body>
+</html>

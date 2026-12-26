@@ -1,0 +1,26 @@
+<template>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+#root { position: absolute; inset: 0; font-family: "Pretendard"; font-weight: 800; color: var(--ink); letter-spacing: -0.025em; word-break: keep-all; }
+.box { position: absolute; left: 110px; top: 84px; white-space: nowrap; }
+.term { font-size: 42px; font-weight: 800; line-height: 1.2; color: var(--accent); letter-spacing: -0.01em; margin-bottom: 14px; }
+.line { font-size: 88px; line-height: 1.2; }
+.big { font-size: 112px; }
+.w { display: inline-block; }
+.a { color: var(--accent); }
+</style>
+<div id="root" data-composition-id="problem" data-width="1920" data-height="1080">
+<div id="p1" class="clip box" data-start="0" data-duration="6.6" data-track-index="1"><div id="p1-in"><div class="line"><span class="w">실제</span> <span class="w">로봇으로만</span> <span class="w">학습하면</span></div><div class="line big"><span class="w a" id="p-slow">느리고,</span> <span class="w a" id="p-cost">비싸고,</span> <span class="w a" id="p-risk">위험합니다</span></div></div></div>
+</div>
+<script>
+(() => {
+const tl = gsap.timeline({ paused: true });
+const words = (sel, at) => tl.fromTo(sel + " .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.08 }, at);
+const wipe = (sel, at) => tl.fromTo(sel, { clipPath: "inset(-10% 100% -10% 0%)" }, { clipPath: "inset(-10% -4% -10% 0%)", duration: 0.45, ease: "power4.out" }, at);
+const out = (sel, at) => tl.fromTo(sel, { opacity: 1 }, { opacity: 0, duration: 0.18, ease: "power2.in", immediateRender: false }, at);
+for (const [id, at] of [["#p-slow", 1.5], ["#p-cost", 3.3], ["#p-risk", 5.1]]) tl.fromTo(id, { opacity: 0, scale: 1.25, transformOrigin: "0% 80%" }, { opacity: 1, scale: 1, duration: 0.24, ease: "power4.out" }, at);
+out("#p1-in", 6.2);
+window.__timelines["problem"] = tl;
+})();
+</script>
+</template>

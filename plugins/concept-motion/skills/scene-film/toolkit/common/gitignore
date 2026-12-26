@@ -1,0 +1,10 @@
+# Written again by: npm ci --ignore-scripts --no-audit --no-fund && node tools/vendor.mjs
+node_modules/
+assets/vendor/
+# Written again by: python3 -m sfx cues.py
+assets/audio/
+# Output of the HyperFrames CLI
+.hyperframes/
+renders/
+__pycache__/
+.DS_Store

@@ -1,0 +1,5 @@
+{
+  "fps": 60,
+  "duration": 6,
+  "open": {"cap": -1, "move": 1.0, "arrive": 3.0}
+}

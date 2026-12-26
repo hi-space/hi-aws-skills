@@ -1,0 +1,26 @@
+<template>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+#root { position: absolute; inset: 0; font-family: "Pretendard"; font-weight: 800; color: #ffffff; letter-spacing: -0.025em; word-break: keep-all; }
+.box { position: absolute; left: 110px; top: 84px; white-space: nowrap; }
+.term { font-size: 42px; font-weight: 800; line-height: 1.2; color: var(--box); letter-spacing: -0.01em; margin-bottom: 14px; }
+.line { font-size: 88px; line-height: 1.2; }
+.big { font-size: 112px; }
+.w { display: inline-block; }
+.a { color: var(--box); }
+</style>
+<div id="root" data-composition-id="simulation" data-width="1920" data-height="1080">
+<div id="s1" class="clip box" data-start="0.1" data-duration="2.8" data-track-index="1"><div id="s1-in"><div class="term">시뮬레이션(Simulation)</div><div class="line"><span class="w">가상</span> <span class="w">공간에</span> <span class="w">로봇과</span> <span class="w">상자를</span> <span class="w">만듭니다</span></div></div></div><div id="s2" class="clip box" data-start="2.95" data-duration="3.6" data-track-index="1"><div id="s2-in"><div class="term">강화학습(Reinforcement Learning)</div><div class="line"><span class="w">여러</span> <span class="w">로봇이</span> <span class="w">동시에</span> <span class="w">시도하고</span></div><div class="line a"><span class="w">성공하면</span> <span class="w">보상을</span> <span class="w">받습니다</span></div></div></div>
+</div>
+<script>
+(() => {
+const tl = gsap.timeline({ paused: true });
+const words = (sel, at) => tl.fromTo(sel + " .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.08 }, at);
+const wipe = (sel, at) => tl.fromTo(sel, { clipPath: "inset(-10% 100% -10% 0%)" }, { clipPath: "inset(-10% -4% -10% 0%)", duration: 0.45, ease: "power4.out" }, at);
+const out = (sel, at) => tl.fromTo(sel, { opacity: 1 }, { opacity: 0, duration: 0.18, ease: "power2.in", immediateRender: false }, at);
+tl.fromTo("#s1 .term", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.15); words("#s1", 0.25); out("#s1-in", 2.7);
+tl.fromTo("#s2 .term", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 3.0); words("#s2", 3.05); out("#s2-in", 6.38);
+window.__timelines["simulation"] = tl;
+})();
+</script>
+</template>

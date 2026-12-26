@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Road That Rises</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { createPhysicalWorld, getProceduralGrainTexture } from "/core/runtime/physical-world.js";
+import { createRng, lerp, smoothstep, smootherstep, TAU } from "/core/runtime/motion.js";
+
+const cuts = [0, 4.5, 9, 14, 19, 24];
+const titles = ["Low bridge", "Lift cables", "Counterweight", "Clear passage", "Road reopens"];
+const stage = new ExplainerStage({
+  id: "monolith-world", title: "The Road That Rises", duration: 24, fps: 30,
+  chapters: titles.map((title, i) => ({ title, start: cuts[i], end: cuts[i+1] })),
+  events: [
+    {t: 0.8, sfx: "marker", gain: .42}, {t: 4.5, sfx: "whoosh", gain: .54},
+    {t: 6.1, sfx: "click", gain: .56}, {t: 9, sfx: "riser", gain: .42},
+    {t: 13.55, sfx: "sub_drop", gain: .66}, {t: 19, sfx: "whoosh", gain: .41},
+    {t: 22.3, sfx: "stamp", gain: .54}
+  ]
+});
+stage.meta.bgm = "docu_drone";
+stage.meta.narration = "This ship is too tall for the bridge. Watch the cables at the top of each tower. As the counterweights descend, the whole road rises. The mast slips beneath the span. Once the stern clears the bridge, the road drops back into place.";
+
+const world = createPhysicalWorld("sunlit-concrete", { floor: false, shadowSpan: 20, exposure: .95 });
+const { scene, camera, renderer, sun, hemi, rim } = world;
+const V = THREE.Vector3, PI = Math.PI;
+const rng = createRng(713);
+scene.environmentIntensity = .16;
+scene.fog = new THREE.Fog("#161C21", 18, 58);
+sun.position.set(-13, 19, 11);
+sun.color.set("#FFF1DF");
+sun.intensity = 3.75;
+sun.shadow.normalBias = .009;
+sun.shadow.bias = -.00018;
+hemi.color.set("#DBE8F7");
+hemi.groundColor.set("#98AAA8");
+hemi.intensity = .89;
+rim.position.set(8, 3, -14);
+rim.color.set("#BCDDFD");
+rim.intensity = 1.18;
+// The dark cyclorama is at infinity, including in the reflected camera.
+const sky = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
+  depthWrite: false,
+  vertexShader: `
+    varying vec3 ray;
+    void main(){
+      vec2 slope = position.xy / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+      ray = vec3(slope,-1.) * mat3(viewMatrix);
+      gl_Position = vec4(position.xy,1.,1.);
+    }`,
+  fragmentShader: `
+    varying vec3 ray;
+    void main(){
+      vec3 d = normalize(ray);
+      vec3 c = mix(vec3(.031,.039,.045),vec3(.006,.008,.011),smoothstep(.0,.38,d.y));
+      gl_FragColor = vec4(c,1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
+}));
+sky.frustumCulled = false;
+scene.add(sky);
+
+// A soft-edged pool of light on the model table. Evaluate in world space
+// so the distant blocks fall off in exactly the same way in the mirror.
+function tableLight(shader) {
+  shader.vertexShader = "varying vec3 tablePoint;\n" + shader.vertexShader.replace(
+    "#include <worldpos_vertex>", "#include <worldpos_vertex>\n tablePoint = worldPosition.xyz;");
+  shader.fragmentShader = "varying vec3 tablePoint;\n" + shader.fragmentShader.replace(
+    "#include <opaque_fragment>", `
+    float falloff = length(tablePoint.xz * vec2(.067, .042));
+    outgoingLight *= mix(1.,.105,smoothstep(.63,1.95,falloff));
+    #include <opaque_fragment>`);
+}
+function finish(color, metalness = .03, roughness = .78) {
+  const material = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  material.onBeforeCompile = tableLight;
+  return material;
+}
+const stone = finish("#DEDBCD"), sand = finish("#A39D90"), chalk = finish("#F3F6F5");
+stone.map = getProceduralGrainTexture("concrete", 72);
+stone.bumpMap = stone.map;
+stone.bumpScale = .009;
+const ink = finish("#12181E"), iron = finish("#394549", .5, .52), zinc = finish("#8F9492", .46);
+const rust = finish("#943427"), red = finish("#DE391B",.14,.48), amber = finish("#C98A37", .24, .46);
+const saffron = finish("#FFB238",.18,.38), road = finish("#464D50"), green = finish("#252E2F");
+const graphite = finish("#414949"), slate = finish("#606969"), pewter = finish("#838B89");
+const blue = finish("#4187AC"), ice = finish("#97C8D7");
+graphite.bumpMap = getProceduralGrainTexture("paper", 31);
+graphite.bumpScale = .008;
+const glass = finish("#213438", .28, .22), rubber = finish("#101011");
+const light = new THREE.MeshBasicMaterial({color:"#FF5327"});
+const cube = new THREE.BoxGeometry();
+const casting = new RoundedBoxGeometry(1,1,1,1,.046);
+const cylinder = new THREE.CylinderGeometry(1,1,1,32);
+const batches = new Map(), dummy = new THREE.Object3D();
+function group(x=0, y=0, z=0, parent=scene) {
+  const g = new THREE.Group();
+  g.position.set(x,y,z);
+  parent.add(g);
+  return g;
+}
+function mesh(parent, geometry, mat, x=0, y=0, z=0) {
+  const m = new THREE.Mesh(geometry, mat);
+  m.position.set(x,y,z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+// Batch the rigid parts of each moving assembly separately.
+function part(g, geo, mat, x,y,z, w,h,d, rx=0,ry=0,rz=0) {
+  const key = g.id + "/" + geo.id + "/" + mat.id;
+  if (!batches.has(key)) batches.set(key, {g, geo, mat, matrices: []});
+  dummy.position.set(x,y,z);
+  dummy.rotation.set(rx,ry,rz);
+  dummy.scale.set(w,h,d);
+  dummy.updateMatrix();
+  batches.get(key).matrices.push(dummy.matrix.clone());
+}
+const box = (g,mat,...a) => part(g,cube,mat,...a);
+const cast = (g,mat,...a) => part(g,casting,mat,...a);
+const post = (g,mat,x,y,z,r,h) => part(g,cylinder,mat,x,y,z,r,h,r);
+const axle = (g,mat,x,y,z,r,len) => part(g,cylinder,mat,x,y,z,r,len,r,PI/2);
+function bake() {
+  for (const {g, geo, mat, matrices} of batches.values()) {
+    const batch = new THREE.InstancedMesh(geo, mat, matrices.length);
+    matrices.forEach((matrix,i) => batch.setMatrixAt(i,matrix));
+    batch.castShadow = batch.receiveShadow = true;
+    g.add(batch);
+  }
+  batches.clear();
+}
+
+// The road runs east-west along X. The ship travels north along +Z.
+const sides = [-1,1], deck = group(), wheels = [], weights = [], ropes = [];
+const center = 6.6, radius = .93, crown = 9.89, travel = 4.55;
+const inner = center-radius, outer = center+radius;
+function roadway(g,x,length,movable) {
+  box(g, movable ? rust : sand,x,1.91,0,length,.22,3.08);
+  box(g,road,x,2.045,0,length,.055,2.82);
+  const n = Math.round(length/.74), step = length/n;
+  for(let i=0;i<n;i++) box(g,chalk,x-length/2+(i+.5)*step,2.075,0,.36,.009,.038);
+  for (const s of sides) {
+    box(g,chalk,x,2.078,s*1.23,length,.012,.035);
+    box(g,stone,x,2.105,s*1.43,length,.13,.21);
+    box(g,iron,x,2.34,s*1.49,length,.045,.043);
+    box(g,zinc,x,2.25,s*1.49,length,.018,.022);
+    for(let i=0;i<=n;i++) box(g,iron,x-length/2+i*step,2.25,s*1.49,.036,.23,.045);
+    if (!movable) continue;
+    for(const y of [1.29,1.91]) box(g,red,0,y,s*1.57,length,.115,.14);
+    for(let i=0;i<n;i++) {
+      const a = i*step-length/2;
+      const jointY = i%2?1.29:1.91;
+      box(g,rust,a,jointY,s*1.65,.148,.145,.035);
+      axle(g,zinc,a,jointY,s*1.677,.028,.033);
+      box(g,red,a+step/2,1.60,s*1.565,Math.hypot(step,.62),.085,.106,0,0,(i%2?1:-1)*Math.atan2(.62,step));
+      if (s===1) {
+        box(g,rust,a+step/2,1.34,0,.126,.14,3.04);
+        box(g,iron,a+step/2,1.60,0,.068,.46,2.85);
+      }
+    }
+  }
+}
+roadway(deck,0,11.7,true);
+const fixed = group(), gates = [];
+for(const s of sides) {
+  roadway(fixed,s*17.85,24,false);
+  box(fixed,stone,s*7.56,.68,0,3.32,2.20,3.14);
+  for(const q of sides) {
+    const z = 2.08*q;
+    // Stepped tidal plinth, twin concrete fins and inset shadow joints.
+    box(fixed,iron,s*7.04,.18,z,3.56,.79,1.77);
+    box(fixed,sand,s*7.04,.82,z,3.34,.54,1.55);
+    box(fixed,stone,s*7.04,1.13,z,3.18,.12,1.46);
+    for(let i=-3;i<=3;i++) box(fixed,rubber,s*7.04+i*.44,.37,z+q*.89,.145,.97,.12);
+    for (const [x,w] of [[6.36,1.03],[8.42,.46]]) {
+      box(fixed,stone,s*x,4.94,z,w,7.55,.89);
+      box(fixed,iron,s*x,1.29,z,w+.035,.19,.94);
+      box(fixed,zinc,s*x,8.16,z,w+.018,.055,.92);
+      box(fixed,sand,s*(x+.13),4.84,z+q*.46,.072,7.29,.034);
+      for(let i=0;i<7;i++) {
+        box(fixed,zinc,s*x,1.82+i*1.03,z+q*.448,w,.012,.009);
+        for(const a of sides) axle(fixed,iron,s*x+a*w*.32,1.94+i*1.03,z+q*.45,.017,.014);
+      }
+    }
+    for(const [x,w] of [[6.58,1.56],[8.19,1.03]]) {
+      box(fixed,stone,s*x,8.48,z,w,.54,1.12);
+      box(fixed,iron,s*x,8.79,z,w+.03,.10,1.19);
+    }
+    // Parallel rope grooves straddle a central spoked casting.
+    const wheel = group(s*center,crown,z);
+    wheels.push({wheel,s});
+    for(const a of sides) {
+      mesh(wheel,new THREE.TorusGeometry(.87,.06,8,64),amber,0,0,a*.245);
+      for(const h of [-.05,.05]) mesh(wheel,new THREE.TorusGeometry(.9,.044,8,64),iron,0,0,a*.245+h);
+      mesh(wheel,new THREE.TorusGeometry(.83,.092,8,64),saffron,0,0,a*.325);
+    }
+    for(let i=0;i<10;i++) {
+      const a = i*TAU/10;
+      cast(wheel,amber,.5*Math.cos(a),.5*Math.sin(a),0,.69,.103,.69,0,0,a);
+      box(wheel,saffron,.54*Math.cos(a),.54*Math.sin(a),q*.35,.48,.037,.025,0,0,a);
+      axle(wheel,ink,.251*Math.cos(a),.251*Math.sin(a),q*.433,.038,.055);
+    }
+    // A single painted index breaks the repeating silhouette as the wheel turns.
+    cast(wheel,red,0,.819,q*.421,.115,.157,.023);
+    mesh(wheel,new THREE.TorusGeometry(.31,.023,8,48),zinc,0,0,q*.418);
+    axle(wheel,iron,0,0,0,.323,.85);
+    axle(wheel,saffron,0,0,0,.175,.97);
+    axle(wheel,ink,0,0,0,.11,1.02);
+    // Two stationary cheek plates support the axle outside the rotating rim.
+    for(const a of sides) {
+      cast(fixed,iron,s*center,9.33,z+a*.482,.38,1.04,.102);
+      cast(fixed,iron,s*center,8.89,z+a*.482,.76,.11,.21);
+      for(const b of sides) post(fixed,zinc,s*center+b*.293,8.966,z+a*.482,.046,.058);
+      axle(fixed,iron,s*center,crown,z+a*.482,.234,.105);
+      axle(fixed,zinc,s*center,crown,z+a*.546,.179,.034);
+      axle(fixed,amber,s*center,crown,z+a*.56,.132,.08);
+      axle(fixed,iron,s*center,crown,z+a*.609,.057,.032);
+      mesh(fixed,new THREE.TorusGeometry(radius,.039,8,64,PI),ink,s*center,crown,z+a*.245);
+    }
+    // Exposed track with a red, laminated counterweight.
+    const weight = group(s*outer,0,z);
+    weights.push(weight);
+    box(deck,red,s*inner,1.78,z,.33,.68,.85);
+    box(deck,red,s*inner,1.55,q*1.84,.32,.24,.82);
+    for(const a of sides) {
+      box(fixed,iron,s*outer+a*.618,4.70,z,.061,7.07,.32);
+      box(weight,iron,a*.51,0,0,.11,1.36,.8);
+
+      box(weight,ink,0,.77,a*.245,.18,.27,.16);
+      box(deck,ink,s*inner,2.20,z+a*.245,.175,.25,.155);
+      for(const x of [inner,outer]) {
+        const rope = mesh(scene,cylinder,ink,s*x,0,z+a*.245);
+        ropes.push({rope,onDeck:x===inner});
+      }
+    }
+    for(let j=0;j<6;j++) cast(weight,red,0,-.55+j*.22,0,1.10,.211,1.08);
+    cast(weight,iron,0,-.68,0,1.14,.082,1.12);
+    for(const a of sides) {
+      box(weight,rust,a*.41,0,q*.55,.081,1.36,.065);
+      for(const h of sides) axle(weight,ink,a*.41,h*.54,q*.59,.043,.034);
+    }
+    cast(weight,saffron,0,.671,0,1.14,.09,1.11);
+    box(fixed,stone,s*6.12,8.02,z,.57,.78,1.02);
+    // Recessed maintenance ladder on the outside of each tower.
+    for(const a of sides) box(fixed,iron,s*8.70,4.82,z+a*.18,.059,7.13,.045);
+    for(let i=0;i<26;i++) box(fixed,iron,s*8.70,1.41+i*.27,z,.052,.035,.40);
+    // Beacons pick out the edges of the navigation channel.
+    box(fixed,ink,s*5.99,1.46,z+q*.55,.19,.50,.20);
+    post(fixed,light,s*5.99,1.78,z+q*.55,.08,.15);
+    post(fixed,ink,s*8.53,9.13,z,.042,.60);
+    post(fixed,light,s*8.53,9.49,z,.075,.14);
+  }
+  box(fixed,stone,s*8.35,8.49,0,.62,.48,3.36);
+  box(fixed,iron,s*8.35,8.78,0,.74,.13,3.42);
+  box(fixed,iron,s*9.64,2.42,s*1.31,.23,.72,.22);
+  const gate = group(s*9.64,2.69,s*1.31);
+  gates.push({gate,s});
+  for(let j=0;j<13;j++) box(gate,j%2?red:chalk,0,0,-s*(j+.5)*.19,.078,.104,.19);
+}
+
+// Cargo carrier. Each ring narrows independently at the bow and waterline.
+const ship = group();
+const outline = [[-.83,-3.9],[-1.16,-3.54],[-1.19,2.46],[-.94,3.31],[-.46,3.94],[0,4.12],
+  [.46,3.94],[.94,3.31],[1.19,2.46],[1.16,-3.54],[.83,-3.9]];
+function hull(y0,y1,k0,k1,mat) {
+  const vertices = [];
+  outline.forEach(([x,z],i) => {
+    const [u,v] = outline[(i+1)%outline.length];
+    const a=[x*k0,y0,z*k0], b=[x*k1,y1,z*k1], c=[u*k1,y1,v*k1], d=[u*k0,y0,v*k0];
+    vertices.push(...a,...c,...b,...a,...d,...c,0,y1,0,...b,...c);
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+  geo.computeVertexNormals();
+  mesh(ship,geo,mat);
+}
+hull(-.18,.32,.85,.94,red);
+hull(.32,.95,.94,1,ink);
+hull(.95,1.01,1,1.006,chalk);
+hull(1.01,1.06,1.006,1.006,iron);
+const cargo = [ice,blue,red,stone,blue,saffron];
+for(let row=0;row<3;row++) for(let col=-1;col<=1;col++) {
+  const x=col*.687, z=-1.1+row*1.52;
+  for(let j=0;j<(row===2||col===-1&&row===0?1:2);j++) {
+    const y=1.32+j*.535, mat=cargo[(row*2+col+2+j*3)%cargo.length];
+    cast(ship,mat,x,y,z,.655,.51,1.47);
+    for(let k=-3;k<=3;k++) box(ship,mat,x+k*.083,y,z,.027,.45,1.50);
+    for(let k=-7;k<=7;k++) box(ship,mat,x,y,z+k*.095,.677,.45,.035);
+  }
+}
+cast(ship,chalk,0,1.73,-2.86,1.63,1.34,1.26);
+box(ship,stone,0,2.39,-2.86,2.14,.11,1.48);
+box(ship,chalk,0,2.59,-2.86,1.96,.34,1.17);
+box(ship,glass,0,2.65,-2.86,1.99,.195,1.19);
+box(ship,chalk,0,2.8,-2.86,2.17,.10,1.34);
+for(let i=-4;i<=4;i++) {
+  box(ship,chalk,i*.225,2.64,-2.86,.031,.22,1.22);
+  box(ship,glass,i*.168,2.05,-2.86,.099,.13,1.28);
+}
+post(ship,amber,0,3.45,-2.65,.054,1.26);
+for(const [y,w] of [[3.14,.94],[3.61,.69],[3.95,.48]]) box(ship,ink,0,y,-2.65,w,.043,.04);
+post(ship,light,0,4.11,-2.65,.053,.096);
+for(const s of sides) {
+  // Follow the bow flare with a continuous rail and stanchions.
+  const bow = [[0,4.04],[.408,3.88],[.875,3.27],[1.117,2.46]];
+  for(let i=0;i<bow.length;i++) {
+    const [x,z]=bow[i];
+    if(i || s>0) post(ship,zinc,s*x,1.145,z,.014,.17);
+    if(i===0) continue;
+    const [px,pz]=bow[i-1];
+    box(ship,chalk,s*(px+x)/2,1.23,(z+pz)/2,.024,.021,Math.hypot(x-px,z-pz),0,Math.atan2(s*(x-px),z-pz),0);
+  }
+  box(ship,zinc,s*1.039,2.535,-2.86,.021,.021,1.43);
+  for(let j=-2;j<=2;j++) post(ship,zinc,s*1.039,2.486,-2.86+j*.35,.011,.104);
+  box(ship,red,s*.52,2.96,-3.13,.34,.53,.41);
+  box(ship,ink,s*.52,3.25,-3.13,.35,.16,.42);
+  post(ship,ink,s*.43,1.18,3.18,.083,.24);
+  for(let j=0;j<6;j++) axle(ship,zinc,s*(.35+j*.092),.77,3.95-j*.116,.045,.04);
+}
+// Cars are miniature silhouettes against the lane stripe.
+const cars = [];
+for(const s of sides) for(let i=0;i<3;i++) {
+  const car = group(0,2.08,s*.64), paint=[chalk,amber,red][i];
+  cars.push({s,i,car});
+  cast(car,paint,0,.144,0,.78,.165,.35);
+  cast(car,glass,.022,.261,0,.47,.105,.312);
+  box(car,paint,.022,.327,0,.45,.034,.32);
+  for(const a of sides) axle(car,rubber,a*.248,.078,0,.077,.371);
+}
+
+// Grey massing model. Recessed service lanes and roof ridges leave the
+// structure and freight as the only large fields of saturated colour.
+const port = group(), tree = new THREE.IcosahedronGeometry(1,0);
+const plaster = [slate,graphite,pewter,slate];
+for(const s of sides) {
+  box(port,graphite,s*35.1,.4,0,52,2.85,132);
+  for(const q of sides) {
+    box(port,graphite,s*35.1,1.92,q*33.82,52,.30,64.5);
+    box(port,pewter,s*9.27,2.10,q*33.82,.34,.13,64.5);
+    box(port,slate,s*10.14,2.077,q*33.82,1.37,.027,64.5);
+    box(port,ink,s*11.56,2.076,q*33.82,1.38,.022,64.5);
+    for(const a of sides) box(port,zinc,s*(11.56+a*.36),2.092,q*33.82,.034,.018,64.5);
+    for(let j=0;j<25;j++) {
+      const z=q*(3+j*2.25);
+      post(port,iron,s*9.39,2.246,z,.088,.24);
+      box(port,slate,s*9.04,.86,z,.14,2.02,.25);
+      if (j%4!==0) {
+        post(port,iron,s*10.72,2.5,z,.065,.89);
+        const h=.47+rng()*.51;
+        part(port,tree,green,s*10.72,2.71+h*.7,z,.36,h,.38,0,j,0);
+      }
+    }
+    for(let j=0;j<9;j++) {
+      const z=q*(6+j*5.18), h=.91+rng()*1.12;
+      box(port,plaster[j%4],s*15.26,2.07+h*.5,z,5.72,h,4.64);
+      if(j%3===0) {
+        for(const a of sides) box(port,slate,s*15.26,2.37+h,z+a*1.21,5.92,.12,2.48,a*.2);
+        box(port,pewter,s*15.26,2.63+h,z,5.92,.11,.16);
+      } else {
+        box(port,slate,s*15.26,2.13+h,z,5.9,.13,4.79);
+        for(let k=-1;k<=1;k++) box(port,graphite,s*15.26,2.23+h,z+k*1.28,4.72,.12,.54);
+      }
+      box(port,ink,s*12.38,1.61+h,z,.09,.34,4.13);
+      for(let k=-3;k<=3;k++) box(port,slate,s*12.32,1.61+h,z+k*.56,.11,.39,.067);
+      if(j===2 || j===6) for(let k=0;k<5;k++) {
+        post(port,slate,s*20,4,z+k*1.59,.78,4);
+        post(port,pewter,s*20,6.04,z+k*1.59,.81,.13);
+      }
+    }
+    for(let j=0;j<90;j++) {
+      const x=22+rng()*34,z=3+rng()*54,h=.65+rng()**2*5;
+      box(port,plaster[j%4],s*x,2+h*.5,q*z,2+rng()*4,h,2+rng()*4);
+    }
+  }
+}
+bake();
+
+// Mirrored camera pass. Hide water and foam for the reflection, then
+// perturb their projected image with short wind ripples in world space.
+const reflection = new THREE.WebGLRenderTarget(960,540,{type:THREE.HalfFloatType});
+const mirror = new THREE.PerspectiveCamera();
+const waterMat = finish("#315361",.12,.56);
+const clock = {value:0}, size = {value:new THREE.Vector2()};
+waterMat.onBeforeCompile = shader => {
+  Object.assign(shader.uniforms,{ tide:clock, screenSize:size, reflected:{value:reflection.texture} });
+  shader.vertexShader = "varying vec2 sea;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+    "#include <begin_vertex>\n sea = (modelMatrix*vec4(position,1.)).xz;");
+  shader.fragmentShader = `
+    uniform float tide;
+    uniform vec2 screenSize;
+    uniform sampler2D reflected;
+    varying vec2 sea;
+    float waveHash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.00584))));}
+    float swell(vec2 p){
+      vec2 i=floor(p), f=fract(p);
+      f=f*f*(3.-2.*f);
+      return mix(mix(waveHash(i),waveHash(i+vec2(1.,0.)),f.x),
+                 mix(waveHash(i+vec2(0.,1.)),waveHash(i+vec2(1.)),f.x),f.y);
+    }
+  ` + shader.fragmentShader.replace("#include <opaque_fragment>",`
+    vec2 p = sea * vec2(2.8,16.);
+    float a = swell(p+vec2(tide,-1.8*tide))-.5;
+    float b = swell(p*.41+vec2(-.3*tide,.76*tide))-.5;
+    vec2 uv = gl_FragCoord.xy/screenSize;
+    vec3 r = texture2D(reflected,vec2(uv.x,1.-uv.y)+vec2(a*.006,(a+b)*.021)).rgb;
+    float grazing = 1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+    outgoingLight = mix(outgoingLight*(1.+.16*a+.14*b),r,.13+.32*pow(grazing,3.));
+    outgoingLight += vec3(.31,.41,.44)*smoothstep(.74,.95,a+b);
+    #include <opaque_fragment>
+  `);
+  tableLight(shader);
+};
+const sea = mesh(scene,new THREE.PlaneGeometry(20,140,24,168),waterMat);
+sea.rotation.x = -PI/2;
+sea.castShadow = false;
+const grain = document.createElement("canvas");
+grain.width = grain.height = 192;
+const gc = grain.getContext("2d"), data = gc.createImageData(192,192);
+for(let i=0;i<data.data.length;i+=4) {
+  const v = rng()>.5?255:0;
+  data.data.set([v,v,v,Math.floor(rng()*8)],i);
+}
+gc.putImageData(data,0,0);
+const tooth = stage.ctx.createPattern(grain,"repeat");
+
+// Short streaks begin at the bow and fan out along both shoulders.
+const wake = new THREE.InstancedMesh(cube,new THREE.MeshBasicMaterial({
+  color:"#DEDBCD", transparent:true, opacity:.63, depthWrite:false
+}),128);
+wake.frustumCulled=false;
+ship.add(wake);
+const streaks = Array.from({length:wake.count},()=>[rng(),rng(),rng()]);
+function animate(t) {
+  // Start the drum turning during the approach to the close-up. Hold at
+  // full height until the stern has cleared both sets of guides.
+  const lift = travel*(smoothstep(5.12,13.6,t)-smootherstep(19.3,22.3,t));
+  deck.position.y=lift;
+  for(const {wheel,s} of wheels) wheel.rotation.z=-s*lift/radius;
+  for(const weight of weights) weight.position.y=6.76-lift;
+  for(const {rope,onDeck} of ropes) {
+    const end = onDeck ? 2.26+lift : 7.56-lift;
+    rope.scale.set(.039,crown-end,.039);
+    rope.position.y=(crown+end)*.5;
+  }
+  const open = 1-smoothstep(.18,1.86,t)+smoothstep(22.32,23.05,t);
+  for(const {gate,s} of gates) gate.rotation.x=s*open*1.52;
+  for(const {car,s,i} of cars) {
+    const start = 10.46+i*1.32;
+    car.position.x=s*(start+2.8*(1-smoothstep(-.9,2.4,t))-7.3*Math.max(t-22.5-i*.24,0)**1.46);
+  }
+  // Integrate a two-second acceleration so speed is continuous at both joins.
+  const dt=Math.max(0,t-10);
+  ship.position.z=-11.02+.34*t+1.49*(dt<2?dt*dt/4:dt-1);
+  streaks.forEach(([seed,spread,width],i)=>{
+    const u=(seed+t*.19)%1, s=i%2?1:-1;
+    dummy.position.set(s*(.30+.86*smoothstep(-.064,.16,u)+u*(.33+spread*1.22)),.021,3.73-u*11);
+    dummy.rotation.set(0,-s*(.08+.48*(1-smoothstep(0,.2,u))),0);
+    dummy.scale.set(.014+width*.046,.009,(.13+spread*.49)*(1-u));
+    dummy.updateMatrix();
+    wake.setMatrixAt(i,dummy.matrix);
+  });
+  wake.instanceMatrix.needsUpdate=true;
+}
+
+// Spherical camera moves around five different physical pivots. "height" is
+// the vertical field at the pivot, independent of the dolly's orbit radius.
+const aim = new V();
+function frameCamera(shot,u,portrait) {
+  const m = (a,b) => lerp(a,b,u);
+  function orbit(x,y,z,azimuth,elevation,distance,height) {
+    const a=azimuth*PI/180, e=elevation*PI/180;
+    aim.set(x,y,z);
+    camera.position.set(Math.sin(a)*Math.cos(e),Math.sin(e),Math.cos(a)*Math.cos(e))
+      .multiplyScalar(distance).add(aim);
+    camera.fov=360/PI*Math.atan(height/(2*distance));
+    camera.lookAt(aim);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+  }
+  switch(shot) {
+    case 0:
+      orbit(portrait?0:1.25,3.25,m(-4.6,-3.1),portrait?m(160,181):m(139,168),m(38,17),
+        portrait?m(44,37):m(42,30),portrait?m(39,35):m(25.35,18.7));
+      break;
+    case 1:
+      orbit(m(5.73,6.09),m(9.98,9.4),2.08,m(-41,-5),m(15,-3),m(8.3,6.5),portrait?7.55:m(4.82,3.94));
+      break;
+    case 2:
+      orbit(portrait?6.87:2.09,m(6.21,5.23),1.22,portrait?m(1,-12):m(9,-3),
+        m(5,17),m(22,26),portrait?16.6:m(13.86,14.67));
+      break;
+    case 3:
+      orbit(0,m(3.31,2.56),m(0,5.3),m(-8,7),m(-6,-4),m(15,14),portrait?m(15,13.3):m(10.1,9.35));
+      break;
+    case 4:
+      orbit(0,3.06,m(1.9,5.65),portrait?m(2,23):m(11,44),m(19,40),
+        portrait?m(39,46):m(29,43),portrait?m(37,41):m(19.45,25.8));
+      break;
+  }
+}
+function drawWorld(st,t) {
+  const {W,H,ctx}=st;
+  if(size.value.x!==W||size.value.y!==H) {
+    size.value.set(W,H);
+    renderer.setSize(W,H,false);
+    reflection.setSize(W/2,H/2);
+  }
+  scene.fog.near = camera.position.distanceTo(aim)+2;
+  scene.fog.far = scene.fog.near+29;
+  clock.value=t;
+  mirror.copy(camera);
+  mirror.position.y*=-1;
+  mirror.lookAt(aim.x,-aim.y,aim.z);
+  sea.visible=wake.visible=false;
+  // Both views share the sun's map. The water and foam cast no shadows.
+  renderer.shadowMap.autoUpdate=false;
+  renderer.shadowMap.needsUpdate=true;
+  renderer.setRenderTarget(reflection);
+  renderer.render(scene,mirror);
+  renderer.setRenderTarget(null);
+  sea.visible=wake.visible=true;
+  renderer.render(scene,camera);
+  ctx.drawImage(renderer.domElement,0,0,W,H);
+  const shade = ctx.createRadialGradient(W*.5,H*.47,Math.min(W,H)*.33,W*.5,H*.47,Math.max(W,H)*.61);
+  shade.addColorStop(0,"rgba(4,7,11,0)");
+  shade.addColorStop(1,"rgba(4,7,11,.62)");
+  ctx.fillStyle=shade;
+  ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=tooth;
+  ctx.fillRect(0,0,W,H);
+}
+
+// Draw one tracked annotation at a time, only after the camera establishes
+// the physical relationship. The fine line ends at the moving part itself.
+function annotate(st,t,i) {
+  const {ctx,safe,W,H,isPortrait:p}=st;
+  const local=t-cuts[i], delay=i===4?3.35:.46;
+  const alpha=smoothstep(delay,delay+.29,local)*(i===4?1:smoothstep(0,.36,cuts[i+1]-t));
+  if(!alpha) return;
+  const anchor = [
+    [2.19,1.9,-1.66], [inner,8.84,2.36], [outer,weights[0].position.y,2.66],
+    [-1.25,4.85,-.9],[-2.19,2.08,.74]
+  ][i];
+  const projected=new V(...anchor).project(camera);
+  const x=(1+projected.x)*W*.5, y=(1-projected.y)*H*.5;
+  const right=!p&&i===2;
+  const span=i===0||i===4;
+  const gap=p?29:24;
+  let tx=span?W*.5:right?safe.right-24:safe.left+24;
+  let maxWidth=p?safe.w-70:360;
+  // The two high views look along opposite directions. Keep the label
+  // between the inner rims, even as the crane moves off the channel axis.
+  if(span&&!p) {
+    const facing=i===0?-1:1;
+    const edges = sides.map(side => {
+      const pixels = sides.flatMap(q => [8.43,10.9].map(h =>
+        (1+new V(side*facing*(inner-.09),h,q*2.55).project(camera).x)*W*.5));
+      return side<0?Math.max(...pixels):Math.min(...pixels);
+    });
+    tx=(edges[0]+edges[1])*.5;
+    maxWidth=edges[1]-edges[0]-38;
+  }
+  const ty=i===1||i===2?y-gap:p?safe.top+96:i===3?H*.49:safe.top+66;
+  const accent=["#FF6240","#FFBD50","#FF6240","#A5DAEC","#F2D990"][i];
+  ctx.save();
+  ctx.globalAlpha=alpha;
+  const cx=span?tx:tx+(right?-154:138);
+  const wash = ctx.createRadialGradient(cx,ty,70,cx,ty,p?600:415);
+  wash.addColorStop(0,"rgba(5,8,10,.65)");
+  wash.addColorStop(1,"rgba(5,8,10,0)");
+  ctx.fillStyle=wash;
+  ctx.fillRect(0,0,W,H);
+  const {width} = st.drawText(titles[i],tx,ty,{
+    size:p?56:42,weight:500,family:'"Helvetica Neue", Arial, sans-serif',letterSpacing:-.55,
+    align:span?"center":right?"right":"left", shadowBlur:6,shadowColor:"rgba(0,0,0,.8)",
+    color:"#F3F6F5",role:"callout",maxWidth
+  });
+  const sy=ty+gap;
+  ctx.lineWidth=p?2.4:1.8;
+  ctx.strokeStyle="#F3F6F5";
+  ctx.shadowColor="rgba(0,0,0,.66)";
+  ctx.shadowBlur=5;
+  ctx.beginPath();
+  ctx.moveTo(tx,sy);
+  if(!span) ctx.lineTo(tx+(right?-width:width),sy);
+  ctx.lineTo(x,y);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x,y,p?10:8,0,TAU);
+  ctx.fillStyle="#F3F6F5";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x,y,p?6:4.8,0,TAU);
+  ctx.fillStyle=accent;
+  ctx.fill();
+  ctx.restore();
+}
+stage.start((t,st)=>{
+  const i=cuts.slice(1,-1).filter(c=>t>=c).length;
+  const u=(t-cuts[i])/(cuts[i+1]-cuts[i]);
+  animate(t);
+  camera.aspect=st.W/st.H;
+  // Carry momentum across the cuts. The track past the weight decelerates
+  // with the bridge, while the water-level shot runs at constant speed.
+  const phase = i===2 ? 1-(1-u)**1.6 : i===3 ? u : .66*u+.34*smoothstep(0,1,u);
+  frameCamera(i,phase,st.isPortrait);
+  drawWorld(st,t);
+  annotate(st,t,i);
+});
+</script>
+</body>
+</html>

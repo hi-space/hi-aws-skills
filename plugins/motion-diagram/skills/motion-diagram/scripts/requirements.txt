@@ -1,0 +1,5 @@
+# Installed by `motion_diagram.py setup` into a private environment; nothing global is changed.
+brotli>=1.1,<2
+fonttools>=4.55,<5
+pillow>=11,<14
+resvg_py==0.6.0

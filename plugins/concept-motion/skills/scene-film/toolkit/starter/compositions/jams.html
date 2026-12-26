@@ -1,0 +1,25 @@
+<template>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+#root { position: absolute; inset: 0; font-family: "Pretendard"; font-weight: 800; color: var(--ink); letter-spacing: -0.03em; word-break: keep-all; }
+.box { position: absolute; left: 110px; top: 84px; white-space: nowrap; }
+.term { font-size: 42px; line-height: 1.2; color: var(--accent); letter-spacing: -0.01em; margin-bottom: 14px; }
+.line { font-size: 88px; line-height: 1.2; }
+.w { display: inline-block; }
+.a { color: var(--accent); }
+</style>
+<div id="root" data-composition-id="jams" data-width="1920" data-height="1080">
+<div id="jams-text" class="clip box" data-start="0" data-duration="2.7" data-track-index="1"><div id="jams-in"><div id="jams-term" class="term">병목(Bottleneck)</div><div id="jams-1" class="line"><span class="w">처리</span> <span class="w">속도가</span> <span class="w">도착</span> <span class="w">속도보다</span> <span class="w">낮으면</span></div><div id="jams-2" class="line a"><span class="w">대기열이</span> <span class="w">길어집니다</span></div></div></div>
+</div>
+<script>
+(() => {
+const tl = gsap.timeline({ paused: true });
+const words = (line, at) => tl.fromTo(line + " .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.08 }, at);
+tl.fromTo("#jams-term", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.05);
+words("#jams-1", 0.1);
+words("#jams-2", 0.75);
+tl.fromTo("#jams-in", { opacity: 1 }, { opacity: 0, duration: 0.18, ease: "power2.in", immediateRender: false }, 2.45);
+window.__timelines["jams"] = tl;
+})();
+</script>
+</template>

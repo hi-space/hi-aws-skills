@@ -1,0 +1,20 @@
+{
+  "name": "explainer-film-project",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A 3D explainer film as a web page that draws any moment of itself, rendered frame by frame to video.",
+  "scripts": {
+    "stills": "node core/render/stills.mjs film",
+    "check": "node core/render/readcheck.mjs film",
+    "build": "node core/build-film.mjs film --out out/film.mp4",
+    "test": "node --test core/tests/engine.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.2",
+    "three": "0.170.0"
+  }
+}

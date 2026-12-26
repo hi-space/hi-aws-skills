@@ -1,0 +1,25 @@
+<template>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+#root { position: absolute; inset: 0; font-family: "Pretendard"; font-weight: 800; color: #ffffff; letter-spacing: -0.025em; word-break: keep-all; }
+.box { position: absolute; left: 110px; top: 84px; white-space: nowrap; }
+.term { font-size: 42px; font-weight: 800; line-height: 1.2; color: var(--box); letter-spacing: -0.01em; margin-bottom: 14px; }
+.line { font-size: 88px; line-height: 1.2; }
+.big { font-size: 112px; }
+.w { display: inline-block; }
+.a { color: var(--box); }
+</style>
+<div id="root" data-composition-id="retrain" data-width="1920" data-height="1080">
+<div id="g1" class="clip box" data-start="0.1" data-duration="2.35" data-track-index="1"><div id="g1-in"><div class="line"><span class="w">시뮬레이션에</span> <span class="w">추가하고</span></div><div class="line a"><span class="w">다시</span> <span class="w">학습합니다</span></div></div></div>
+</div>
+<script>
+(() => {
+const tl = gsap.timeline({ paused: true });
+const words = (sel, at) => tl.fromTo(sel + " .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.08 }, at);
+const wipe = (sel, at) => tl.fromTo(sel, { clipPath: "inset(-10% 100% -10% 0%)" }, { clipPath: "inset(-10% -4% -10% 0%)", duration: 0.45, ease: "power4.out" }, at);
+const out = (sel, at) => tl.fromTo(sel, { opacity: 1 }, { opacity: 0, duration: 0.18, ease: "power2.in", immediateRender: false }, at);
+words("#g1", 0.12); out("#g1-in", 2.2);
+window.__timelines["retrain"] = tl;
+})();
+</script>
+</template>

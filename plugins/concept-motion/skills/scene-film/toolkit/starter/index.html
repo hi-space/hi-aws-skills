@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko" data-composition-variables='[{"id":"samples","type":"number","label":"Exposures per frame","default":24,"min":1,"max":128,"step":1},{"id":"ink","type":"color","label":"Text","default":"#1c2426"},{"id":"accent","type":"color","label":"Accent","default":"#b83a05"}]'>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<title>Starter film: throughput, bottleneck, parallel processing</title>
+<script src="assets/vendor/gsap.min.js"></script>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: #ccd6d8; }
+#root { position: relative; width: 100%; height: 100%; font-family: "Pretendard"; }
+#world { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+#labels { position: absolute; inset: 0; z-index: 2; }
+.tag-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tag-lines line { stroke: var(--ink); stroke-width: 4; stroke-linecap: round; opacity: 0; }
+.tag { position: absolute; left: 0; top: 0; font-size: 44px; font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; color: var(--ink); white-space: nowrap; opacity: 0; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="10" data-width="1920" data-height="1080">
+<canvas id="world" class="clip" data-start="0" data-duration="10" data-track-index="0" data-layout-allow-overflow></canvas>
+<div id="labels">
+<div id="tag-press" class="tag" data-anchor="press" data-from="0.7" data-to="2.6" data-dx="240" data-dy="-60">프레스(Press)</div>
+<div id="tag-queue" class="tag" data-anchor="queue" data-from="4.6" data-to="5.8" data-dx="-60" data-dy="-150">대기열(Queue)</div>
+</div>
+<div id="works" data-composition-id="works" data-composition-src="compositions/works.html" data-start="0" data-duration="2.9" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index: 3"></div>
+<div id="jams" data-composition-id="jams" data-composition-src="compositions/jams.html" data-start="3" data-duration="2.7" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index: 3"></div>
+<div id="fixed" data-composition-id="fixed" data-composition-src="compositions/fixed.html" data-start="5.9" data-duration="4.1" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index: 3"></div>
+<audio id="mix" class="clip" src="assets/audio/mix.wav" data-start="0" data-duration="10" data-volume="1" data-track-index="2"></audio>
+</div>
+<script>
+window.__timelines = window.__timelines || {};
+const tl = gsap.timeline({ paused: true });
+tl.to({}, { duration: 10 }, 0);
+window.__timelines["main"] = tl;
+</script>
+<script type="module" src="assets/world.js"></script>
+</body>
+</html>

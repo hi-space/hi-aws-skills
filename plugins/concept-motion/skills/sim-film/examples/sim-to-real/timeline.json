@@ -1,0 +1,12 @@
+{
+  "fps": 60,
+  "duration": 54.5,
+  "intro": {"pick": -1.0, "pickDur": 4.7, "exit": 4.3, "sweep": 4.5, "sweepEnd": 5.6},
+  "build": {"cap": 5.5, "scan": 6.1, "scanEnd": 7.7, "joints": 6.8, "cubeDrop": 8.3, "cubeLand": 8.95, "exit": 10.5},
+  "fail": {"cap": 10.7, "tries": [11.2, 13.5, 15.8, 16.4, 17.0, 17.6, 18.2], "durs": [2.3, 2.3, 0.6, 0.6, 0.6, 0.6, 2.4], "success": 20.24, "exit": 20.6},
+  "crowd": {"cap": 20.9, "pull": 20.6, "spawn": 21.0, "spawnEnd": 23.4, "learn": 23, "learned": 26.8, "wide": 24.0, "meter": 22.2, "exit": 28.6},
+  "vary": {"cap": 28.9, "dive": 28.4, "low": 30.6, "change": 29.4, "relearn": 31.3, "relearned": 32.8, "meterOut": 34.8, "exit": 35.0},
+  "move": {"cap": 35.3, "gather": 35.2, "home": 37.6, "gatherEnd": 38.0, "drop": 38.5, "hit": 39.2, "open": 40.7, "exit": 42.2},
+  "work": {"cap": 42.5, "picks": [41.6, 44.0, 46.4], "dur": 2.4, "exit": 49.0},
+  "end": {"sweep": 49.1, "sweepEnd": 50.3, "pick": 49.4, "pickDur": 4.7, "line1": 50.2, "line2": 50.7}
+}

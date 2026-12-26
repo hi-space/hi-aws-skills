@@ -1,0 +1,27 @@
+<template>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+#root { position: absolute; inset: 0; font-family: "Pretendard"; font-weight: 800; color: var(--ink); letter-spacing: -0.025em; word-break: keep-all; }
+.box { position: absolute; left: 110px; top: 84px; white-space: nowrap; }
+.term { font-size: 42px; font-weight: 800; line-height: 1.2; color: var(--accent); letter-spacing: -0.01em; margin-bottom: 14px; }
+.line { font-size: 88px; line-height: 1.2; }
+.big { font-size: 112px; }
+.w { display: inline-block; }
+.a { color: var(--accent); }
+</style>
+<div id="root" data-composition-id="transfer" data-width="1920" data-height="1080">
+<div id="t1" class="clip box" data-start="0.1" data-duration="1.85" data-track-index="1"><div id="t1-in"><div class="term">Sim-to-Real</div><div class="line"><span class="w">실제</span> <span class="w">로봇에</span> <span class="w">배포합니다</span></div></div></div><div id="t2" class="clip box" data-start="2.0" data-duration="3.85" data-track-index="1"><div id="t2-in"><div class="line big"><span class="w" id="t-see">촬영하고,</span> <span class="w" id="t-think">추론하고,</span> <span class="w" id="t-move">움직입니다</span></div><div id="t-loop" class="term" style="margin-top:0;font-size:50px">이 과정을 계속 반복합니다</div></div></div>
+</div>
+<script>
+(() => {
+const tl = gsap.timeline({ paused: true });
+const words = (sel, at) => tl.fromTo(sel + " .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.08 }, at);
+const wipe = (sel, at) => tl.fromTo(sel, { clipPath: "inset(-10% 100% -10% 0%)" }, { clipPath: "inset(-10% -4% -10% 0%)", duration: 0.45, ease: "power4.out" }, at);
+const out = (sel, at) => tl.fromTo(sel, { opacity: 1 }, { opacity: 0, duration: 0.18, ease: "power2.in", immediateRender: false }, at);
+tl.fromTo("#t1 .term", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.15); words("#t1", 0.2); out("#t1-in", 1.75);
+for (const [id, at] of [["#t-see", 2.05], ["#t-think", 2.6], ["#t-move", 3.15]]) tl.fromTo(id, { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.22, ease: "power4.out" }, at);
+wipe("#t-loop", 3.9); out("#t2-in", 5.65);
+window.__timelines["transfer"] = tl;
+})();
+</script>
+</template>

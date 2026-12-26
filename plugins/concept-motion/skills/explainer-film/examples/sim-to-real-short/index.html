@@ -1,0 +1,241 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>로봇의 Sim-to-Real 학습 과정</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script></head><body>
+<script type="module">
+// Example film, 76 seconds, both aspects: a robot practises in a physics simulation and works in the real world.
+// plan.md holds the plan it was made from; world.js holds the robot, its table and one pick-and-place movement.
+import { ExplainerStage, FONT as F } from "/core/runtime/stage.js";
+import { clamp, lerp, smootherstep, Easing, spring, noise2D, createRng } from "/core/runtime/motion.js";
+import { makeWorld, pick, track, SLOTS, BELT_Y, TRAY_Y, GRAB, HOME, BG } from "./world.js";
+
+const INK = "#2A2540", CORAL = "#F2545B", MINT = "#7CF3D4";
+// what is said: start (s), the text with "|" between two captions, length (s). The captions show it; --local-voice reads it
+const NAR = [
+  [0.3, "이 로봇은 오늘 처음 작업합니다.|첫 작업에서도 컵을 정확히 집습니다.", 4.8],
+  [5.4, "먼저 시뮬레이션에서 학습했습니다.", 2.4],
+  [8.3, "로봇과 작업대를 컴퓨터 안에 똑같이 만듭니다.|중력과 무게도 함께 계산합니다.", 5.7],
+  [14.5, "처음에는 컵을 넘어뜨리고,", 2.3],
+  [17.4, "들다가 떨어뜨립니다.", 1.3],
+  [19.8, "실패하면 보상이 줄고, 성공하면 보상이 늘어납니다.", 3.7],
+  [24.0, "보상이 커지도록 동작을 조금씩 수정합니다.", 3.4],
+  [28.2, "시뮬레이션에서는 로봇 수백 대가 동시에 학습합니다.|부딪혀도 로봇이 고장 나지 않습니다.", 6.1],
+  [35.3, "실제 환경은 시뮬레이션과 조금씩 다릅니다.", 2.8],
+  [38.5, "그래서 조명, 모양, 무게, 마찰을 시도할 때마다 바꿉니다.", 4.2],
+  [43.0, "조건이 달라도 성공하는 동작을 학습합니다.", 2.7],
+  [46.6, "학습한 정책을 실제 로봇에 배포합니다.", 2.5],
+  [51.3, "로봇은 카메라로 촬영하고, 추론하고, 움직입니다.", 3.5],
+  [55.4, "컵의 위치가 바뀌면 동작도 바뀝니다.", 2.6],
+  [60.1, "학습에 없던 물체를 놓치면,", 2.1],
+  [63.0, "시뮬레이션에 추가해 다시 학습합니다.", 2.9],
+  [67.6, "여러 조건에서 학습했기 때문에 실제 환경에서도 성공합니다.", 4.1],
+  [72.1, "이 과정을 반복합니다.", 1.6],
+];
+const caps = NAR.flatMap(([s, txt, d]) => { const ps = txt.split("|"), n = txt.length; let a = s; return ps.map((p, i) => { const e = i === ps.length - 1 ? s + d + 0.35 : a + (p.length / n) * d; const c = { start: a, end: e, text: p.replace(/\.$/, "") }; a = e; return c; }); });
+const DUR = 76;
+const events = [
+  { t: 1.05, sfx: "click", gain: .35 }, { t: 3.05, sfx: "pop", gain: .4 }, { t: 7.7, sfx: "whoosh", gain: .5 }, { t: 9.4, sfx: "chime", gain: .3 },
+  { t: 15.15, sfx: "stamp", gain: .45 }, { t: 15.7, sfx: "sub_drop", gain: .3 }, { t: 17.0, sfx: "shutter", gain: .3 }, { t: 18.65, sfx: "stamp", gain: .4 }, { t: 19.6, sfx: "shutter", gain: .3 }, { t: 22.7, sfx: "chime", gain: .5 },
+  { t: 24.0, sfx: "data_tick", gain: .3 }, { t: 24.7, sfx: "data_tick", gain: .3 }, { t: 25.3, sfx: "data_tick", gain: .3 }, { t: 26.5, sfx: "chime", gain: .35 },
+  { t: 28.0, sfx: "whoosh", gain: .5 }, { t: 30.0, sfx: "riser", gain: .3 },
+  { t: 38.75, sfx: "shutter", gain: .35 }, { t: 39.75, sfx: "shutter", gain: .35 }, { t: 40.75, sfx: "shutter", gain: .35 }, { t: 41.7, sfx: "shutter", gain: .35 },
+  { t: 46.4, sfx: "whoosh", gain: .4 }, { t: 47.4, sfx: "riser", gain: .3 }, { t: 49.35, sfx: "chime", gain: .6 },
+  { t: 51.5, sfx: "radar_ping", gain: .35 }, { t: 53.6, sfx: "pop", gain: .4 }, { t: 56.5, sfx: "pop", gain: .4 }, { t: 59.4, sfx: "pop", gain: .4 },
+  { t: 61.95, sfx: "stamp", gain: .4 }, { t: 63.0, sfx: "whoosh", gain: .5 }, { t: 66.6, sfx: "chime", gain: .4 }, { t: 67.4, sfx: "whoosh", gain: .35 }, { t: 71.6, sfx: "chime", gain: .5 },
+];
+const narration = NAR.map(([at, text]) => ({ at, text: text.replaceAll("|", " ") }));
+const st = new ExplainerStage({ id: "sim-to-real-short", title: "로봇의 Sim-to-Real 학습 과정", duration: DUR, fps: 30, captions: caps, narration, events, bgm: "bento_warm" });
+const { ctx } = st, P = st.isPortrait;
+const real = makeWorld("real", st), virt = makeWorld("virtual", st);
+
+const A0 = [-1.75, BELT_Y, 0.6], B0 = SLOTS[0];
+const CAM = { pos: [0.6, 4.9, 15.2], look: [0, 1.35, 0.1] };
+const mixCam = (a, b, u) => ({ pos: a.pos.map((v, i) => lerp(v, b.pos[i], u)), look: a.look.map((v, i) => lerp(v, b.look[i], u)), pk: lerp(a.pk ?? 1.95, b.pk ?? 1.95, u) });
+const drift = (c, t, k = 1) => ({ ...c, pos: [c.pos[0] + Math.sin(t * 0.32) * 0.55 * k, c.pos[1] + Math.sin(t * 0.21) * 0.18 * k, c.pos[2]] });
+const blink = (t) => { const u = t % 2.9; return u < 0.16 ? Math.sin((u / 0.16) * Math.PI) : 0; };
+const E = (a, b, t) => smootherstep(a, b, t);
+const robotOf = (r, t, extra = {}) => ({ tip: r.tip, grip: r.grip, headYaw: 0.28 * Math.sign(r.tip[0]) * clamp(Math.abs(r.tip[0]) / 2) * -0.4, blink: blink(t), ...extra });
+const beltIn = (t, A, t0 = 0, d = 0.9) => { const u = Easing.easeOutCubic(clamp((t - t0) / d)); return [lerp(-4.0, A[0], u), A[1], A[2]]; };
+
+/* ---- 2D helpers ---- */
+// a heading in plain words, and under it the technical name of what is on screen
+function word(txt, a, { y = null, color = "#fff", size = P ? 88 : 92, x = null, align = P ? "center" : "left", term = null, halo = "#4346AC" } = {}) {
+  if (a <= 0.01) return; const px = x ?? (P ? st.W / 2 : st.safe.left + 24), py = (y ?? (P ? 330 : 156)) + (1 - Easing.easeOutQuart(a)) * 26;
+  st.drawText(txt, px, py, { size, weight: 800, family: F, color, align, alpha: a, letterSpacing: -2 });
+  if (term) st.drawText(term, px, py + 62, { size: P ? 42 : 40, weight: 700, color, align, alpha: a, role: "term", strokeColor: color === INK ? "#FCEFDC" : halo, strokeWidth: 9 });
+}
+const fade = (t, a, b, i = 0.35, o = 0.25) => Math.min(clamp((t - a) / i), clamp((b - t) / o));
+function flash(t, times) { for (const c of times) { const d = t - c; if (d >= 0 && d < 0.22) { ctx.save(); ctx.globalAlpha = 0.75 * (1 - d / 0.22); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, st.W, st.H); ctx.restore(); } } }
+function seam(x, y0 = 0, y1 = st.H, a = 1) {
+  ctx.save(); ctx.globalAlpha = a; const g = ctx.createLinearGradient(x - 70, 0, x + 70, 0); g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(0.5, "rgba(214,255,245,.65)"); g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g; ctx.fillRect(x - 70, y0, 140, y1 - y0); ctx.fillStyle = "#fff"; ctx.fillRect(x - 3, y0, 6, y1 - y0); ctx.restore();
+}
+function score(w, p, txt, d, color) {
+  if (d < 0 || d > 1.7) return; const q = w.project(p), s = spring(d, { stiffness: 210, damping: 13 }), a = clamp((1.7 - d) / 0.35);
+  ctx.save(); ctx.translate(q.x, q.y - 50 - d * 30); ctx.scale(s, s); ctx.globalAlpha = a; ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(-92, -50, 184, 100, 50); ctx.fill(); ctx.restore();
+  if (s > 0.6) st.drawText(txt, q.x, q.y - 50 - d * 30 + 3, { size: 52 * s, weight: 800, family: F, color: color === MINT ? INK : "#fff", align: "center", baseline: "middle", alpha: a, role: "stamp" });
+  // the name of the score stands beside the badge, in portrait above it: clear of the arm
+  st.drawText("보상(Reward) 예시", q.x + (P ? 0 : 124), q.y - (P ? 130 : 47) - d * 30, { size: 36, weight: 700, color: "#fff", align: P ? "center" : "left", baseline: "middle", alpha: a * clamp(d / 0.3), role: "stamp" });
+}
+function trail(w, f, t0, t1, color, width = 6, a = 1, end = t1) { w.tube(f, t0, Math.min(t1, end), color, width * 0.0062, a); }
+function gaze(w, tip, cup, a, h = 0.83) {
+  if (a <= 0.01) return; const e = w.project([tip[0], tip[1] + 0.7, tip[2] + 0.35]);
+  const c = [[-0.55, 0], [0.55, 0], [0.55, h + 0.1], [-0.55, h + 0.1]].map(([x, y]) => w.project([cup[0] + x, cup[1] + y, cup[2] + 0.2]));
+  ctx.save(); ctx.globalAlpha = a; const g = ctx.createLinearGradient(e.x, e.y, (c[0].x + c[1].x) / 2, c[0].y); g.addColorStop(0, "rgba(60,205,175,.55)"); g.addColorStop(1, "rgba(60,205,175,.10)"); ctx.fillStyle = g;
+  const pts = c.concat([e]).sort((p, q) => p.x - q.x); // hull of eye + box
+  const cr = (o, p, q) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x), half = (l) => l.reduce((s, p) => { while (s.length > 1 && cr(s.at(-2), s.at(-1), p) <= 0) s.pop(); s.push(p); return s; }, []);
+  const hull = half(pts).slice(0, -1).concat(half(pts.slice().reverse()).slice(0, -1)); ctx.beginPath(); hull.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.fill();
+  const x0 = c[3].x, y0 = c[3].y, x1 = c[1].x, y1 = c[1].y, L = 26; ctx.strokeStyle = "#1FA98C"; ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const [x, y, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]]) { ctx.beginPath(); ctx.moveTo(x + sx * L, y); ctx.lineTo(x, y); ctx.lineTo(x, y + sy * L); ctx.stroke(); } ctx.restore();
+}
+function caption(t) {
+  const c = st.showCaptions && caps.find((q) => t >= q.start - 0.05 && t < q.end); if (!c) return; const a = Math.min(clamp((t - c.start + 0.05) / 0.14), clamp((c.end - t) / 0.1));
+  let size = P ? 42 : 38; ctx.save(); ctx.font = `650 ${size}px ${F}`; let lines = [c.text]; const max = st.safe.w - 90;
+  if (ctx.measureText(c.text).width > max) { const ws = c.text.split(" "); let best = 1, bd = 1e9; for (let i = 1; i < ws.length; i++) { const d = Math.abs(ctx.measureText(ws.slice(0, i).join(" ")).width - ctx.measureText(ws.slice(i).join(" ")).width); if (d < bd) { bd = d; best = i; } } lines = [ws.slice(0, best).join(" "), ws.slice(best).join(" ")]; }
+  const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 76, lh = size * 1.35, h = lines.length * lh + 30, y = st.safe.bottom - (P ? 60 : 12) - h;
+  ctx.globalAlpha = a; ctx.shadowColor = "rgba(40,30,80,.18)"; ctx.shadowBlur = 24; ctx.shadowOffsetY = 6; ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.beginPath(); ctx.roundRect(st.W / 2 - w / 2, y, w, h, 34); ctx.fill(); ctx.restore();
+  lines.forEach((l, i) => st.drawText(l, st.W / 2, y + 15 + lh * (i + 0.5) + 1, { size, weight: 650, family: F, color: INK, align: "center", baseline: "middle", alpha: a, role: "caption" }));
+}
+
+/* ---- acts ---- */
+// tray already holding cups
+const COL = [CORAL, "#F6B93B", "#4FA3D9", "#6BBF8A"];
+function openState(t) { // real hook, then the same pose in both worlds
+  const c1 = pick(t + 1.0, A0, B0); let r = c1, cups = [{ p: c1.cup.p, tilt: 0 }], eyes = t > 2.7 && t < 4.3 ? "happy" : "open";
+  if (t > 4.2) { const A = [-1.9, BELT_Y, 0.5], q = pick(t - 4.2, A, SLOTS[1], { s: 0.8 }); r = q; cups.push({ p: q.t < 1.0 ? beltIn(t, A, 4.0, 1.0) : q.cup.p, color: COL[1] }); }
+  if (t > 9.95) { const A = [-1.7, BELT_Y, 0.65], q = pick(t - 9.95, A, SLOTS[2], { s: 0.95 }); r = q; cups.push({ p: q.t < 1.0 ? beltIn(t, A, 9.75, 1.0) : q.cup.p, color: COL[2] }); }
+  return { robot: robotOf(r, t, { eyes }), cups, belt: Math.min(t, 40) > 0 ? 3 * (E(4, 5, t) + E(9.75, 10.75, t)) : 0 };
+}
+function act1(t) {
+  const s = openState(t), cam = drift(mixCam({ pos: [-1.6, 3.3, 10.2], look: [0.3, 1.3, 0.2] }, CAM, E(0, 5.5, t)), t, 0.6);
+  const u = E(7.6, 9.6, t), v = u > 0 && u < 1;
+  if (u < 1) { real.apply(s); real.draw(cam); }
+  if (u > 0) { virt.apply(s); virt.draw(cam, [0, 0, st.W * u, st.H]); }
+  if (v) seam(st.W * u);
+  word("첫 작업", fade(t, 0.15, 4.9, 0.4), { color: INK });
+  word("실제와 같은 시뮬레이션", fade(t, 9.5, 14.1), { term: "물리 시뮬레이션(Physics Simulation)" });
+  // gravity and weight made visible
+  if (t > 11.9) { const a = fade(t, 11.9, 14.2, 0.4, 0.3), r = s.cups[s.cups.length - 1].p; const p = virt.project([r[0], r[1] - 0.05, r[2]]), n = (t * 1.3) % 1; ctx.save(); ctx.strokeStyle = MINT; ctx.fillStyle = MINT; ctx.lineWidth = 9; ctx.lineCap = "round"; ctx.globalAlpha = a; const L = 78, y = p.y + 12 + n * 8; ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x, y + L); ctx.moveTo(p.x - 20, y + L - 20); ctx.lineTo(p.x, y + L); ctx.lineTo(p.x + 20, y + L - 20); ctx.stroke(); ctx.restore(); st.drawText("중력", p.x + 38, y + 50, { size: 38, weight: 750, family: F, color: MINT, alpha: a }); }
+}
+const swipe = track([[0, ...HOME, 1], [0.55, -0.35, 0.95, 0.75, 1], [0.7, -0.35, 0.9, 0.75, 1], [1.25, -2.05, 0.82, 0.62, 1], [1.7, -1.9, 1.35, 0.75, 1], [3, -1.7, 1.5, 0.8, 1]]);
+const C2 = { pos: [-1.2, 4.0, 12.4], look: [-0.5, 1.25, 0.2] };
+function act2(t) {
+  if (t < 17) { // hits the cup
+    const d = t - 14.2, r = swipe(d), hit = 0.93, e = d - hit, k = clamp(e / 0.55), til = (Math.PI / 2) * (k < 1 ? k * k : 1 - 0.12 * Math.exp(-6 * (e - 0.55)) * Math.abs(Math.sin((e - 0.55) * 11)));
+    const cup = { p: [A0[0] - (e > 0 ? 0.95 * Easing.easeOutCubic(clamp(e / 0.95)) : 0), A0[1], A0[2]], tilt: e > 0 ? til : 0 };
+    virt.apply({ robot: { tip: r.p, grip: 1, eyes: e > 0.35 ? "sad" : "open", tilt: e > 0.5 ? Math.sin(e * 7) * 0.05 : 0 }, cups: [cup] });
+    trail(virt, (q) => swipe(q).p, 0, 1.7, "#FF9A96", 7, 0.9, d); virt.draw(drift(C2, t)); score(virt, [-0.7, 3.0, 0.6], "−1점", d - 1.55, CORAL);
+  } else if (t < 19.6) { // drops it
+    const d = t - 17 + 1.35, slip = 2.45, q = pick(d, A0, B0, { slip });
+    virt.apply({ robot: robotOf(q, t, { eyes: d > slip + 0.35 ? "sad" : "open" }), cups: [{ p: q.cup.p, tilt: q.cup.tilt }] });
+    trail(virt, (x) => pick(x, A0, B0).tip, 1.35, 4.2, "#FF9A96", 7, 0.9, d); virt.draw(drift({ pos: [0.4, 4.1, 12.6], look: [-0.2, 1.3, 0.2] }, t)); score(virt, [1.0, 3.4, 0.6], "−1점", d - slip - 0.75, CORAL);
+  } else if (t < 23.8) { // works
+    const d = (t - 19.6) + 0.35, q = pick(d, A0, B0, { s: 1.12 });
+    virt.apply({ robot: robotOf(q, t, { eyes: q.t > 3.7 ? "happy" : "open", tilt: q.t > 4 ? Math.sin(t * 9) * 0.05 : 0 }), cups: [{ p: q.cup.p }], goal: spring(q.t / 1.12 - 3.3, { stiffness: 160, damping: 8 }) });
+    trail(virt, (x) => pick(x, A0, B0).tip, 0.6, 4.2, MINT, 8, 0.95, q.t); virt.draw(drift({ pos: [0.9, 4.2, 12.6], look: [0.1, 1.3, 0.2] }, t)); score(virt, [1.35, 3.05, 0.95], "+1점", d - 3.4, MINT);
+  } else { // paths converge on the good one
+    const d = t - 23.8, tt = 1.7 + Math.min(d, 9) * 0.55, q = pick(Math.min(tt, 4.45), A0, B0);
+    virt.apply({ robot: robotOf(q, t, { eyes: d > 2.9 ? "happy" : "open" }), cups: [{ p: q.cup.p }] });
+    const N = 14; for (let i = 0; i < N; i++) { const s0 = i * 0.18, a = clamp((d - s0) / 0.4); if (a <= 0) continue; const k = Math.pow(1 - i / (N - 1), 0.9), last = i === N - 1, age = clamp((d - s0) / 2.6);
+      const f = (x) => { const p = pick(x, A0, B0).tip, m = Math.sin(((x - 1.6) / 2.1) * Math.PI); return [p[0] + noise2D(x * 1.1, i * 3.7, 5) * k * 1.5 * m, p[1] + (noise2D(x * 1.3, i * 5.1, 8) * 1.6 + 0.25) * k * m, p[2] + noise2D(x, i * 2.2, 11) * k * 0.7 * m]; };
+      const h = i / (N - 1), col = `rgb(${Math.round(lerp(255, 124, h))},${Math.round(lerp(140, 243, h))},${Math.round(lerp(138, 212, h))})`;
+      trail(virt, f, 1.62, 3.66, col, last ? 12 : 5, last ? 1 : lerp(0.95, 0.3, age), lerp(1.62, 3.66, Easing.easeOutCubic(a))); }
+    virt.draw(drift(mixCam({ pos: [0.9, 4.2, 12.6], look: [0.1, 1.3, 0.2] }, { pos: [0.2, 3.7, 11.6], look: [0, 1.6, 0.2] }, E(0, 3, d)), t));
+  }
+  const RL = { term: "강화학습(Reinforcement Learning)" };
+  word("첫 시도", fade(t, 14.25, 16.95, 0.25, 0.1), RL); word("반복 시도", fade(t, 17.05, 19.55, 0.25, 0.1), RL); word("성공한 시도", fade(t, 19.65, 23.7, 0.25, 0.15), RL); word("보상이 커지는 동작", fade(t, 24.0, 27.7), { term: "정책 최적화(Policy Optimization)" });
+  flash(t, [17, 19.6]);
+}
+function crowdPick(tt, slot, good) {
+  const q = pick(tt, A0, SLOTS[slot], good ? {} : { slip: 2.35 });
+  return { robot: { tip: q.tip, grip: q.grip, eyes: good ? "happy" : tt > 2.8 ? "sad" : "open" }, cup: { p: q.cup.p, tilt: q.cup.tilt, visible: tt < 4.5 } };
+}
+function act3(t) {
+  const d = t - 27.8, u = E(0.1, 4.2, d), L = E(1.6, 5.8, d);
+  virt.crowd(t, L, crowdPick, d); virt.shadow(lerp(12, 78, u) > 30 ? 78 : 30);
+  const a = { pos: [0.6, 5.2, 14.5], look: [0, 1.2, 0] }, b = { pos: [16, 43, 66], look: [0, 0, -3], pk: 1.25 };
+  const cam = mixCam(a, b, Math.pow(u, 1.25)); cam.pos[0] += d * 0.5; virt.draw(cam);
+  { const g = ctx.createLinearGradient(0, 0, 0, P ? 560 : 380); g.addColorStop(0, "rgba(40,43,125,.92)"); g.addColorStop(.6, "rgba(40,43,125,.6)"); g.addColorStop(1, "rgba(40,43,125,0)"); ctx.save(); ctx.globalAlpha = clamp((t - 29.2) / 0.5); ctx.fillStyle = g; ctx.fillRect(0, 0, st.W, 560); ctx.restore(); }
+  word("수백 대 동시 학습", fade(t, 29.6, 34.7), { term: "병렬 시뮬레이션(Parallel Simulation)" });
+}
+const VAR = [
+  { n: "조명", bg: ["#B9476B", "#FFB27A"], slab: "#F3A57E", light: { c: 0xffa45c, i: 3.6, p: [-13, 5, 5], h: 0.55 }, cup: {} },
+  { n: "모양", bg: ["#2F7F8E", "#8FD8CF"], slab: "#BDEBE0", cup: { kind: "tall", color: "#FFC145" } },
+  { n: "무게", bg: ["#4B4F66", "#9AA0B8"], slab: "#B9BED2", light: { c: 0xffffff, i: 2.2, p: [6, 12, 6] }, cup: { color: "#4A4D58", metal: 0.85, rough: 0.35, s: 1.12 }, heavy: 1 },
+  { n: "마찰", bg: ["#2A5DB0", "#A8D6FF"], slab: "#D5ECFF", light: { c: 0xeaf6ff, i: 2.8, p: [3, 12, 9] }, cup: { color: "#9FE3FF", rough: 0.03, metal: 0.25 } },
+];
+const CUTS = [38.75, 39.75, 40.75, 41.7];
+function act4(t) {
+  virt.shadow(9); let v = {}, i = -1; const d = t - 35;
+  if (t >= 43.3) { const k = Math.floor((t - 43.3) / 0.4); v = VAR[(k * 3 + 1) % 4]; const c = VAR[(k * 2 + 1) % 4].cup; v = { ...v, cup: t > 45.5 ? {} : c }; if (t > 45.5) v = { cup: {} }; } else for (let j = 0; j < 4; j++) if (t >= CUTS[j]) { v = VAR[j]; i = j; }
+  const per = 4.75, n = Math.floor(d / per), x = d - n * per, q = pick(x, A0, SLOTS[n % 4 === 2 ? 3 : n % 4], { });
+  const tip = q.tip.slice(); if (v.heavy && q.held) tip[1] -= 0.12 + Math.sin(t * 30) * 0.012;
+  const cp = q.cup.p.slice(); if (v.heavy && q.held) cp[1] = tip[1] - GRAB;
+  const cups = [{ p: cp, ...(v.cup || {}) }]; if (x > 4.2) cups[0].visible = true;
+  virt.apply({ robot: robotOf({ ...q, tip }, t, { eyes: t > 45.6 ? "happy" : "open" }), cups, bg: v.bg, slab: v.slab, light: v.light, goalIdx: n % 4 });
+  if (v.n && virt.bg) {} virt.draw(drift(mixCam({ pos: [1.4, 4.6, 13.8], look: [0, 1.35, 0.1] }, { pos: [-1.2, 4.5, 13.2], look: [0, 1.6, 0.1] }, E(0, 11, d)), t));
+  word("실제 환경과의 차이", fade(t, 35.4, 38.5, 0.35, 0.1), { term: "시뮬레이션과 현실의 차이(Sim-to-Real Gap)" }); if (i >= 0 && t < 43.3) word(VAR[i].n, clamp((t - CUTS[i]) / 0.18), { size: P ? 120 : 150, y: P ? 350 : 214, term: "도메인 랜덤화(Domain Randomization)", halo: VAR[i].bg[0] }); word("여러 조건에서 성공", fade(t, 43.3, 46.2), { term: "강건한 정책(Robust Policy)", halo: virt.bg[0] });
+  flash(t, CUTS);
+}
+function orb(x, y, r, t, a = 1) {
+  ctx.save(); ctx.globalAlpha = a; let g = ctx.createRadialGradient(x, y, 0, x, y, r * 3.4); g.addColorStop(0, "rgba(124,243,212,.75)"); g.addColorStop(0.4, "rgba(124,243,212,.22)"); g.addColorStop(1, "rgba(124,243,212,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 3.4, 0, 7); ctx.fill(); 
+  g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r); g.addColorStop(0, "#fff"); g.addColorStop(0.5, "#A8FBE6"); g.addColorStop(1, "#2FC7A3"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.95)"; ctx.lineWidth = 4; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.ellipse(x, y, r * 1.55, r * 0.5, t * 1.4 + (i * Math.PI) / 3, 0, 7); ctx.stroke(); } ctx.restore();
+}
+function act5(t) {
+  const d = t - 46.3, open = E(0, 1.0, d), close = E(4.0, 5.0, d), woke = t > 49.35;
+  const tipV = [0, 1.5 + Math.sin(t * 2) * 0.05, 1.0], tipR = [0, woke ? lerp(1.0, 1.5, Easing.easeOutBack(clamp((t - 49.35) / 0.6))) : 1.0, 1.0]; if (d > 4) { const k = E(4, 4.9, d); tipR[1] = lerp(1.5, HOME[1], k); tipR[2] = lerp(1, HOME[2], k); }
+  const cam = { pos: [0, 4.0, 13.4], look: [0, 1.55, 0.2] };
+  const X = P ? 0 : st.W, Y = P ? st.H : 0; // halves: left/right, or top/bottom in portrait
+  const sp = lerp(1, 0.5, open) * (1 - close);
+  virt.apply({ robot: { tip: tipV, grip: 1, eyes: d > 0.9 && !woke ? "open" : "happy", blink: blink(t) }, cups: [] });
+  real.apply({ robot: { tip: tipR, grip: 1, eyes: woke ? (t > 50 ? "happy" : "open") : "none", tilt: woke ? 0 : 0.0, blink: woke ? 0 : 1 }, cups: [] });
+  const o1 = [X * 0.25 * open + X * 0.5 * close * 0.5, Y * 0.25 * open + Y * 0.25 * close], o2 = [-X * 0.25 * (1 - close), -Y * 0.25 * (1 - close)];
+  const cs = P ? { ...cam, pk: 1.7 } : cam;
+  if (sp > 0) virt.draw(cs, P ? [0, 0, st.W, st.H * sp] : [0, 0, st.W * sp, st.H], o1); const a = virt.project([0, tipV[1] + 1.35, 1.0]);
+  if (sp < 1) real.draw(cs, P ? [0, st.H * sp, st.W, st.H] : [st.W * sp, 0, st.W, st.H], o2); const b = real.project([0, tipR[1] + 0.7, 1.35]);
+  if (sp > 0 && sp < 1) { if (P) { ctx.fillStyle = "#fff"; ctx.fillRect(0, st.H * sp - 4, st.W, 8); } else seam(st.W * sp); }
+  if (d > 0.9 && t < 49.4) { const g = E(0.9, 1.6, d), m = E(1.7, 3.02, d), x = lerp(a.x, b.x, m), y = lerp(a.y - g * 110, b.y, m) - Math.sin(m * Math.PI) * (P ? 0 : 110); for (let k = 5; k > 0; k--) { const mm = E(1.7, 3.02, d - k * 0.05); if (m > 0.02) { ctx.save(); ctx.globalAlpha = 0.12; ctx.fillStyle = MINT; ctx.beginPath(); ctx.arc(lerp(a.x, b.x, mm), lerp(a.y - 110, b.y, mm) - Math.sin(mm * Math.PI) * (P ? 0 : 110), 36 - k * 3, 0, 7); ctx.fill(); ctx.restore(); } } orb(x, y, lerp(8, 40, g) * (1 - 0.45 * E(2.8, 3.05, d)), t);
+    if (m < 0.5) st.drawText("정책(Policy)", x + 86, y + 14, { size: 44, weight: 800, family: F, color: "#fff", alpha: g * (1 - E(0.02, 0.3, m)) }); }
+  const p = t - 49.35; if (p > 0 && p < 0.9) { ctx.save(); ctx.globalAlpha = 1 - p / 0.9; ctx.strokeStyle = "#35C9A6"; ctx.lineWidth = 9 * (1 - p); ctx.beginPath(); ctx.arc(b.x, b.y, 60 + p * 260, 0, 7); ctx.stroke(); ctx.restore(); }
+  const la = fade(t, 47.0, 50.2);
+  const term = "Sim-to-Real 전이";
+  if (P) { word("가상", la, { x: 90, align: "left", y: 260 }); word("실제", la, { x: 90, align: "left", y: st.H / 2 + 130, color: INK, term }); } else { word("가상", la); word("실제", la, { x: st.W - st.safe.left - 24, align: "right", color: INK, term }); }
+}
+const JOBS = [{ A: [-1.75, BELT_Y, 0.85], c: COL[0], t0: 51.3 }, { A: [-2.5, BELT_Y, 0.3], c: COL[1], t0: 54.1 }, { A: [-1.45, BELT_Y, 0.55], c: COL[2], t0: 57.0 }];
+const OD = [-1.75, BELT_Y, 0.6], ODD = { kind: "vase", color: "#8B6FD6", rough: 0.08 };
+function workState(t) {
+  const n = t >= 59.9 ? 3 : t >= 57 ? 2 : t >= 54.1 ? 1 : 0, cups = JOBS.slice(0, n).map((j, i) => ({ p: SLOTS[i], color: j.c })); let r, eyes = "open", g = null, h = 0.83;
+  if (n < 3) { const j = JOBS[n], d = t - j.t0, q = pick(Math.max(0, d - 0.05), j.A, SLOTS[n], { s: 1.62 }); r = q; const p = q.t < 1.5 ? beltIn(d, j.A, -0.1, 0.62) : q.cup.p; cups.push({ p, color: j.c }); g = { p, a: (n ? 0.8 : 1) * Math.min(clamp((d - 0.15) / 0.2), clamp((1.5 - q.t) / 0.35)) }; if (q.t > 3.8) eyes = "happy"; }
+  else { const d = t - 59.9, q = pick(d, OD, SLOTS[3], { s: 1.3, gh: 0.5, slip: 2.25 }); r = q; cups.push({ p: q.t < 1.4 ? beltIn(d, OD, -0.1, 0.8) : q.cup.p, tilt: q.cup.tilt, ...ODD }); if (q.t > 2.6) eyes = "sad"; r = { ...q, tip: q.t > 2.9 ? pick(2.9 / 1.3, OD, SLOTS[3], { s: 1.3, gh: 0.5 }).tip : q.tip }; h = 1.25; g = { p: q.t < 1.4 ? beltIn(d, OD, -0.1, 0.8) : q.cup.p, a: Math.min(clamp((d - 0.2) / 0.2), clamp((1.35 - q.t) / 0.3)) }; }
+  return { s: { robot: robotOf(r, t, { eyes }), cups, belt: JOBS.reduce((v, j) => v + 2.2 * Easing.easeOutCubic(clamp((t - j.t0 + 0.1) / 0.62)), 0) + 2.2 * Easing.easeOutCubic(clamp((t - 59.8) / 0.8)) }, g, h, tip: r.tip };
+}
+function act6(t) {
+  const W = workState(t), a = { pos: [0, 4.0, 13.4], look: [0, 1.55, 0.2] }, cam = drift(mixCam(a, mixCam({ pos: [-1.9, 4.9, 13.4], look: [-0.2, 1.6, 0.2] }, { pos: [1.0, 4.7, 13.6], look: [0, 1.6, 0.2] }, E(54, 62, t)), E(51.3, 52.6, t)), t, E(51.3, 53, t));
+  const u = E(62.8, 64.0, t);
+  if (u < 1) { real.apply(W.s); real.draw(cam); if (W.g) gaze(real, W.tip, W.g.p, W.g.a, W.h); }
+  if (u > 0) { // same odd object, now safe to retry in the virtual copy
+    const d = t - 64, q = d < 0 ? null : pick(d, OD, SLOTS[3], { s: 1.55, gh: 0.5 }); const v = q ? { ...W.s, robot: robotOf(q, t, { eyes: q.t > 3.7 ? "happy" : "open" }), cups: [...W.s.cups.slice(0, 3), { p: q.cup.p, ...ODD }], goalIdx: 3, goal: spring(d - 2.4, { stiffness: 160, damping: 8 }) } : W.s;
+    virt.apply(v); if (q) trail(virt, (x) => pick(x, OD, SLOTS[3], { gh: 0.5 }).tip, 0.5, 4.2, MINT, 8, 0.95 * fade(t, 64, 67.3), q.t); virt.draw(cam, [st.W * (1 - u), 0, st.W * u, st.H]); if (u < 1) seam(st.W * (1 - u)); if (q) { score(virt, [2.4, 3.3, -0.1], "+1점", d - 2.45, MINT); }
+  }
+  if (t < 55.3) {
+    const sz = P ? 78 : 92, x0 = P ? 90 : st.safe.left + 24, terms = ["관측(Observation)", "→ 정책(Policy)", "→ 행동(Action)"]; let x = x0, tx = x0;
+    ["촬영", "추론", "제어"].forEach((s, i) => {
+      const s0 = [51.9, 53.0, 54.0][i], al = fade(t, s0, 55.3, 0.25), color = i === 0 ? "#148E74" : INK;
+      if (al > 0) { word(s, al, { color, size: sz, x, align: "left" }); st.drawText(terms[i], tx, P ? 392 : 218, { size: P ? 38 : 40, weight: 700, color, alpha: al, role: "term" }); }
+      ctx.font = `800 ${sz}px ${F}`; x += ctx.measureText(s).width + (P ? 24 : 44); ctx.font = `700 ${P ? 38 : 40}px ${F}`; tx += ctx.measureText(`${terms[i]} `).width;
+    });
+  }
+  word("컵 위치에 따른 동작", fade(t, 55.6, 59.6), { color: INK, term: "폐루프 제어(Closed-loop Control)" }); word("학습에 없던 물체", fade(t, 60.1, 62.75), { color: INK, term: "학습 분포 밖(Out of Distribution)" }); word("시뮬레이션에 추가", fade(t, 63.9, 67.2), { term: "Real-to-Sim" });
+}
+function act7(t) { // one motion, two worlds
+  const d = t - 67.4, q = pick(d + 0.2, A0, B0, { s: 0.92 }), late = q.t > 3.7;
+  const cups = [{ p: q.cup.p }, { p: SLOTS[1], color: COL[1] }, { p: SLOTS[2], color: COL[2] }, { p: SLOTS[3], ...ODD }];
+  const s = { robot: robotOf(q, t, { eyes: late ? "happy" : "open", tilt: late ? Math.sin((t - 71) * 5) * 0.05 * Math.exp(-(t - 71) * 0.35) : 0 }), cups };
+  const cam = drift(mixCam({ pos: [0, 4.0, 12.9], look: [0, 1.45, 0.2] }, { pos: [0, 4.9, 15.6], look: [0, 1.62, 0.2] }, E(0, 6, d)), 0);
+  cam.pos[0] = 0; const x = st.W * lerp(1, 0.5, E(0, 0.9, d));
+  virt.apply(s); virt.draw(cam); real.apply(s); if (x < st.W) real.draw(cam, [x, 0, st.W, st.H]); { const g = clamp(d / 0.2) * (1 - 0.82 * E(1, 2.5, d)); seam(x, 0, st.H, g); };
+  const a = clamp((t - 68.0) / 0.4), b = clamp((t - 70.0) / 0.4), y = P ? 330 : 170, size = P ? 66 : 88;
+  word("시뮬레이션 학습", a, { x: st.W * 0.25, align: "center", y, size }); word("실제 환경 작업", b, { x: st.W * 0.75, align: "center", y, size, color: INK });
+}
+const ACTS = [[14.2, act1], [27.8, act2], [35, act3], [46.3, act4], [51.3, act5], [67.4, act6], [99, act7]];
+st.start((t) => { ACTS.find((a) => t < a[0])[1](t); flash(t, [14.2, 35, 64, 67.4]); caption(t); if (t > 75.4) { ctx.save(); ctx.globalAlpha = E(75.4, 76, t) * 0.9; ctx.fillStyle = "#FFF6E8"; ctx.fillRect(0, 0, st.W, st.H); ctx.restore(); } });
+</script></body></html>

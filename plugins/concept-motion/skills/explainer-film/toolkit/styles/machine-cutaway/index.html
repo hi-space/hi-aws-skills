@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inside a Bulldozer: How the Blade Lifts</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<script type="module">
+import * as T from "three";
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { createPhysicalWorld } from "/core/runtime/physical-world.js";
+import { smoothstep, smootherstep, lerp, TAU } from "/core/runtime/motion.js";
+
+const captions = [
+  { start: 0.2, end: 3.45, text: "What lifts a bulldozer’s blade?" },
+  { start: 3.6, end: 6.85, text: "Two hydraulic cylinders pull it up." },
+  { start: 7, end: 10.75, text: "Inside each barrel, a piston slides with the rod." },
+  { start: 11, end: 14.7, text: "Oil pushes the piston in, pulling the rod back." },
+  { start: 15, end: 18.75, text: "Pressure on the other side pushes the rod out." },
+  { start: 19, end: 23.85, text: "When both rods pull together, the blade swings up." }
+];
+const events = [
+  [0.18,"sub_drop"], [2.8,"click"], [4.15,"whoosh"], [6.8,"whoosh"],
+  [7.6,"click"], [9.75,"whoosh"], [10.65,"click"], [11.8,"whoosh"],
+  [14.1,"click"], [15.65,"whoosh"], [18.1,"click"], [19.35,"whoosh"],
+  [21.25,"click"], [21.75,"whoosh"], [23.42,"chime"]
+].map(([t,sfx]) => ({t,sfx}));
+const stage = new ExplainerStage({
+  id: "machine-cutaway", title:document.title, duration:24, fps:30,
+  bg:"#090a0c", captions, events,
+  chapters: [
+    {start:0,end:6.5,title:"Blade lift"}, {start:6.5,end:11,title:"Inside the cylinder"},
+    {start:11,end:19,title:"Oil pressure"}, {start:19,end:24,title:"Both rods pull"}
+  ]
+});
+stage.meta.bgm = "editorial_pulse";
+stage.meta.narration = captions.map(c => c.text).join(" ");
+
+const world = createPhysicalWorld("sunlit-concrete", {
+  fogDensity:0, floor:false, fov:30, exposure:0.97, shadowSpan:6.8
+});
+const {scene,camera,sun,hemi,rim} = world;
+scene.environmentIntensity = 0.39;
+hemi.intensity = 0.52;
+sun.position.set(-6.5,9,5.4);
+sun.intensity = 3.05;
+sun.color.set(0xfff5e6);
+sun.shadow.bias = -0.00015;
+rim.position.set(3.5,3.8,-6);
+rim.color.set(0xcfdeff);
+rim.intensity = 2.6;
+const bounce=new T.DirectionalLight(0xc9deff,0.56);
+bounce.position.set(4,0.8,5);
+scene.add(bounce);
+const V = (x,y,z) => new T.Vector3(x,y,z);
+const std = (color, metalness=0.22, roughness=0.4) =>
+  new T.MeshStandardMaterial({color,metalness,roughness});
+const yellow = std(0xf5a512,0.26,0.32), edge = std(0xffc443), ochre = std(0xb16a11);
+const steel = std(0x95a3ae,0.73,0.32), alloy = std(0xe2eaf1,0.82,0.21);
+const chrome = std(0xe4ebf1,0.91,0.16), bore = std(0x92a1ac,0.66,0.3);
+const iron = std(0x42494d,0.65), tread = std(0x55595b,0.53);
+const black = std(0x191d20,0.24), rubber = std(0x14171a,0.02,0.75);
+const brass = std(0xffac32,0.52), seat = std(0x405467,0.06);
+const glass = new T.MeshStandardMaterial({
+  color:0x58879d,metalness:0.45,roughness:0.13,transparent:true,opacity:0.42,depthWrite:false
+});
+const lamp = new T.MeshStandardMaterial({color:0xfff9db,emissive:0xffedba,emissiveIntensity:0.55});
+// Long studio reflectors and dark flags remain fixed as the rod turns.
+// Restrict this reflection map to the machined surfaces.
+const stripMap = new Uint8Array(256*128*4);
+for(let row=0;row<128;row++) {
+  const band=(y,w)=>Math.exp(-(((row-y)/w)**2));
+  for(let col=0;col<256;col++){
+    const cards=0.78+0.22*Math.cos(TAU*col/64);
+    const v=Math.min(255,23+36*band(109,29)+cards*(205*band(85,9)+163*band(47,5)+96*band(117,5)));
+    stripMap.set([0.88*v,0.95*v,v,255],(row*256+col)*4);
+  }
+}
+const reflectors=new T.DataTexture(stripMap,256,128);
+reflectors.mapping=T.EquirectangularReflectionMapping;
+reflectors.needsUpdate=true;
+for(const m of [bore,steel,alloy,chrome]){
+  m.envMap=reflectors;
+  m.envMapIntensity=1.36;
+}
+const group = (parent,x=0,y=0,z=0) => {
+  const g = new T.Group();
+  parent.add(g);
+  g.position.set(x,y,z);
+  return g;
+};
+const geometries = new Map();
+function geometry(key,build) {
+  if (!geometries.has(key)) geometries.set(key,build());
+  return geometries.get(key);
+}
+function mesh(parent,geo,mat,x=0,y=0,z=0) {
+  const m = new T.Mesh(geo,mat);
+  m.position.set(x,y,z);
+  m.castShadow = m.receiveShadow = !mat.transparent;
+  parent.add(m);
+  return m;
+}
+// Round just the perimeter of each panel, retaining flat faces for broad highlights.
+function box(parent,mat,x,y,z,w,h,d,r=0) {
+  const geo = geometry([w,h,d,r].join(),() => {
+    if (!r) return new T.BoxGeometry(w,h,d);
+    const b = new T.BoxGeometry(w,h,d,3,3,3);
+    const {position,normal} = b.attributes;
+    const radius = Math.min(r,w*0.49,h*0.49,d*0.49);
+    const inner = V(w,h,d).multiplyScalar(0.5).addScalar(-radius);
+    const p = V(), n = V();
+    for (let i=0;i<position.count;i++) {
+      p.fromBufferAttribute(position,i);
+      n.set(0,0,0);
+      for (const k of ["x","y","z"]) {
+        const s = Math.sign(p[k]);
+        if (Math.abs(p[k]) > (inner[k]+radius)*0.8) n[k] = s;
+        p[k] = s*inner[k];
+      }
+      n.normalize();
+      p.addScaledVector(n,radius);
+      position.setXYZ(i,p.x,p.y,p.z);
+      normal.setXYZ(i,n.x,n.y,n.z);
+    }
+    return b;
+  });
+  return mesh(parent,geo,mat,x,y,z);
+}
+function drum(parent,mat,x,y,z,r,length,axis="z",sides=40) {
+  const geo = geometry(["c",r,length,sides].join(),()=>new T.CylinderGeometry(r,r,length,sides));
+  const m = mesh(parent,geo,mat,x,y,z);
+  if (axis==="z") m.rotation.x=Math.PI/2;
+  if (axis==="x") m.rotation.z=Math.PI/2;
+  return m;
+}
+// Turn a chamfered ring or hub around the local X or Z axis.
+function turned(parent,mat,x,y,z,r,depth,bevel,inner=0,axis="x") {
+  const geo=geometry(["turned",r,depth,bevel,inner].join(),()=>{
+    const h=depth/2,b=bevel;
+    const profile=[[inner,-h],[r-b,-h],[r,-h+b],[r,h-b],[r-b,h],[inner,h]];
+    if(inner) profile.push([inner,-h]);
+    return new T.LatheGeometry(profile.map(([u,v])=>new T.Vector2(u,v)),64);
+  });
+  const m=mesh(parent,geo,mat,x,y,z);
+  if(axis==="x") m.rotation.z=-Math.PI/2;
+  if(axis==="z") m.rotation.x=Math.PI/2;
+  return m;
+}
+function tube(parent,mat,points,r) {
+  const curve = new T.CatmullRomCurve3(points.map(a=>V(...a)));
+  return mesh(parent,new T.TubeGeometry(curve,points.length*5,r,10),mat);
+}
+function bolts(parent,x,y,z,r,n,size=0.041,mat=alloy) {
+  for(let i=0;i<n;i++){
+    const a=TAU*i/n;
+    drum(parent,mat,x+r*Math.cos(a),y+r*Math.sin(a),z,size,0.036,"z",6);
+  }
+}
+
+const chassis = group(scene);
+const terrain = group(chassis);
+// A pool of light on grey concrete fades into the black studio. The green
+// survey lines are in world space so their perspective follows the orbit.
+const floorGeo = new T.PlaneGeometry(44,44,120,120);
+const colors = [];
+for(let i=0;i<floorGeo.attributes.position.count;i++){
+  const p = V().fromBufferAttribute(floorGeo.attributes.position,i);
+  const k = 1-smoothstep(3.3,11,p.length());
+  colors.push(0.175*k,0.181*k,0.194*k,1-smoothstep(7,11,p.length()));
+}
+floorGeo.setAttribute("color",new T.Float32BufferAttribute(colors,4));
+const floor = mesh(terrain,floorGeo,new T.MeshLambertMaterial({
+  vertexColors:true,transparent:true,depthWrite:false
+}));
+floor.rotation.x=-Math.PI/2;
+floor.receiveShadow=true;
+floor.renderOrder=-2;
+const stripe=new T.MeshBasicMaterial({
+  color:0x20ac44,vertexColors:true,transparent:true,opacity:0.83,depthWrite:false
+});
+function marking(length,start) {
+  const geo=new T.PlaneGeometry(length,0.092,60,1),rgba=[];
+  for(let i=0;i<geo.attributes.position.count;i++){
+    const x=Math.abs(geo.attributes.position.getX(i));
+    rgba.push(1,1,1,1-smoothstep(start,length/2,x));
+  }
+  geo.setAttribute("color",new T.Float32BufferAttribute(rgba,4));
+  return geo.rotateX(-Math.PI/2);
+}
+const across=marking(14.4,4.65),along=marking(10.6,2.83);
+for(const side of [-1,1]){
+  mesh(terrain,across,stripe,0,0.004,side*3.15);
+  mesh(terrain,along,stripe,side*5.25,0.004,0).rotation.y=Math.PI/2;
+}
+function contact(x,z,w,d,opacity) {
+  const c=document.createElement("canvas");
+  c.width=c.height=128;
+  const g=c.getContext("2d"), shade=g.createRadialGradient(64,64,2,64,64,64);
+  shade.addColorStop(0,"#000"); shade.addColorStop(0.64,"#000b"); shade.addColorStop(1,"#0000");
+  g.fillStyle=shade; g.fillRect(0,0,128,128);
+  const shadow=mesh(terrain,new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({
+    map:new T.CanvasTexture(c),transparent:true,opacity,depthWrite:false
+  }),x,0.009,z);
+  shadow.rotation.x=-Math.PI/2;
+}
+contact(-0.4,0,9,5.6,0.8);
+const body = group(chassis);
+box(body,iron,0,1.27,0,5.46,0.86,1.88,0.13);
+box(body,yellow,0.06,1.8,0,5.62,0.32,3.4,0.06);
+box(body,black,0.06,1.67,0,5.65,0.08,3.43);
+for (const side of [-1,1]) {
+  const z=1.26*side;
+  contact(0,z,7.7,1.32,0.96);
+  const track=group(body,0,0.805,z);
+  const R=0.71, span=4.46, run=2*span+TAU*R;
+  box(track,iron,0,0,0,span,1.16,0.46,0.12);
+  box(track,ochre,0,-0.02,side*0.24,span,0.55,0.1,0.04);
+  // Constant pitch around two straight runs and two semicircular returns.
+  for(let i=0;i<54;i++){
+    const s=i*run/54, back=s>=run/2, sign=back?-1:1;
+    const u=s%(run/2), a=Math.max(0,(u-span)/R);
+    const x=sign*(Math.min(u,span)-span/2+R*Math.sin(a));
+    const link=group(track,x,sign*R*Math.cos(a),0);
+    link.rotation.z=(back?Math.PI:0)-a;
+    box(link,tread,0,0,0,0.234,0.095,0.84,0.014);
+    box(link,steel,0,0.069,0,0.048,0.044,0.82);
+    box(link,iron,0,-0.07,side*0.29,0.23,0.085,0.15);
+    drum(link,steel,0.079,-0.067,side*0.367,0.042,0.046,"z",12);
+  }
+  for (const x of [-2.23,2.23,-1.36,-0.68,0,0.68,1.36]) {
+    const big=Math.abs(x)>2, r=big?0.61:0.328, y=big?0:-0.298;
+    const wheel=group(track,x,y,0);
+    drum(wheel,black,0,0,0,r,0.58);
+    drum(wheel,steel,0,0,side*0.3,r*0.93,0.055);
+    drum(wheel,ochre,0,0,side*0.342,r*0.84,0.045);
+    drum(wheel,yellow,0,0,side*0.367,r*0.71,0.048);
+    drum(wheel,iron,0,0,side*0.4,r*0.41,0.09);
+    turned(wheel,steel,0,0,side*0.449,r*0.32,0.055,0.013,0,"z");
+    turned(wheel,alloy,0,0,side*0.48,r*0.235,0.033,0.01,0,"z");
+    if(big) turned(wheel,steel,0,0,side*0.373,r*0.88,0.048,0.01,r*0.8,"z");
+    bolts(wheel,0,0,side*0.402,r*0.55,big?10:6,big?0.04:0.026);
+    if (x>2) for(let j=0;j<18;j++){
+      const tooth=group(wheel);
+      tooth.rotation.z=j*TAU/18;
+      box(tooth,steel,0,0.592,side*0.29,0.082,0.098,0.072);
+    }
+  }
+}
+
+// Engine enclosure, radiator grille, cab and service deck.
+box(body,yellow,-1.18,2.48,0,2.94,1.25,1.89,0.1);
+box(body,edge,-1.19,3.11,0,2.99,0.135,1.94,0.048);
+box(body,black,-2.648,2.52,0,0.07,1.01,1.47,0.03);
+for(let i=-8;i<=8;i++) box(body,iron,-2.69,2.52,0.081*i,0.06,0.96,0.032);
+for(const y of [2.22,2.52,2.82]) box(body,steel,-2.727,y,0,0.025,0.022,1.41);
+box(body,yellow,2.44,2.36,0,0.86,1.02,2.86,0.15);
+box(body,black,2.46,2.9,0,0.88,0.13,2.88,0.045);
+box(body,black,1.03,2.27,0,2.02,0.72,2.24,0.09);
+box(body,glass,1.06,3.32,0,1.81,1.55,2.05);
+box(body,black,1.06,4.15,0,2.19,0.2,2.37,0.065);
+box(body,edge,1.06,4.29,0,2.25,0.17,2.45,0.065);
+box(body,seat,1.23,2.95,0,0.79,0.23,0.93,0.1);
+box(body,seat,1.56,3.28,0,0.22,0.76,0.93,0.09).rotation.z=0.13;
+box(body,iron,0.37,2.93,0,0.38,0.82,1.74,0.05);
+// Recessed grille surround, windshield gasket and wiper against the glass.
+for(const z of [-0.765,0.765]){
+  box(body,ochre,-2.669,2.52,z,0.083,1.1,0.043,0.009);
+  for(const y of [2.05,2.98]) drum(body,alloy,-2.721,y,z,0.026,0.025,"x",6);
+}
+box(body,black,0.104,2.78,0,0.117,0.087,2.08);
+box(body,black,0.105,3.37,0.29,0.055,1.09,0.043,0.012).rotation.x=0.32;
+drum(body,steel,0.096,2.836,0.109,0.043,0.085,"x");
+box(body,iron,1.29,3.63,0,0.31,0.27,0.61,0.085);
+for(const s of [-1,1]){
+  for(const x of [0.09,1.25,2]){
+    box(body,black,x,3.29,s*1.055,x===1.25?0.065:0.145,1.68,0.14,0.023);
+  }
+  box(body,black,1.06,2.76,s*1.057,1.9,0.081,0.15);
+  box(body,steel,1.075,2.95,s*1.11,0.16,0.037,0.046);
+  box(body,yellow,0.65,2.3,s*1.13,1.12,0.62,0.065,0.03);
+  box(body,iron,-0.05,4.105,s*0.82,0.23,0.23,0.39,0.06);
+  box(body,lamp,-0.17,4.105,s*0.82,0.028,0.15,0.31,0.01);
+  box(body,black,2.14,3.25,s*1.1,0.19,1.7,0.22,0.045);
+  box(body,black,-1.23,2.38,s*0.951,2.48,0.69,0.034,0.012);
+  for(let i=0;i<16;i++) box(body,iron,-2.34+0.105*i,2.38,s*0.984,0.058,0.6,0.054).rotation.z=-0.14;
+  box(body,yellow,-0.42,2.38,s*0.986,0.65,0.63,0.054,0.018);
+  for(const y of [2.18,2.57]){
+    box(body,steel,-0.73,y,s*1.024,0.083,0.055,0.046,0.01);
+    box(body,iron,-0.195,y,s*1.03,0.049,0.102,0.04,0.01);
+  }
+  for(const y of [2.17,2.45]) box(body,steel,1.19,y,s*1.175,0.1,0.059,0.036,0.01);
+  box(body,black,0.42,2.49,s*1.18,0.23,0.073,0.046,0.014);
+  drum(body,iron,2.47,2.984,s*0.96,0.123,0.064,"y",12);
+  for(const x of [2.16,2.7]) for(const y of [2.12,2.68])
+    drum(body,steel,x,y,s*1.436,0.032,0.026,"z",6);
+  box(body,black,-1.24,2.915,s*0.952,2.52,0.101,0.03);
+  for(const x of [-2.45,-0.17]) for(const y of [2.02,2.81])
+    drum(body,alloy,x,y,s*0.983,0.034,0.034,"z",6);
+  tube(body,steel,[[0.08,2,s*1.57],[0.08,2.82,s*1.57],[0.19,2.95,s*1.57],
+    [0.38,2.95,s*1.57],[0.47,2.81,s*1.57],[0.47,2,s*1.57]],0.031);
+  for(const x of [0.64,1.24]){
+    box(body,iron,x,1.57,s*1.771,0.056,0.572,0.075,0.013);
+    for(const y of [1.41,1.68]) drum(body,alloy,x,y,s*1.82,0.02,0.027,"z",6);
+  }
+  for(let i=0;i<3;i++) {
+    const y=1.79-0.23*i,z=s*(1.75+0.035*i);
+    box(body,iron,0.94,y,z,0.68,0.072,0.22,0.012);
+    for(let j=0;j<7;j++) box(body,steel,0.7+j*0.08,y+0.042,z,0.047,0.015,0.189);
+  }
+  tube(body,black,[[1.05,2.68,s*0.62],[0.93,3.11,s*0.62],[0.82,3.18,s*0.62]],0.04);
+}
+drum(body,black,-0.64,3.49,-0.58,0.145,0.68,"y");
+tube(body,iron,[[-0.64,3.79,-0.58],[-0.64,4.16,-0.58],[-0.56,4.29,-0.58],[-0.4,4.34,-0.58]],0.093);
+for(const y of [3.28,3.73]) drum(body,steel,-0.64,y,-0.58,0.154,0.04,"y");
+drum(body,iron,-1.44,3.32,0.13,0.17,0.32,"y");
+drum(body,black,-1.44,3.48,0.13,0.236,0.12,"y");
+drum(body,black,1.75,4.42,0.78,0.14,0.105,"y");
+const beacon=std(0xff7d14,0.12,0.18);
+beacon.emissive.setHex(0xd94f08);
+turned(body,beacon,1.75,4.54,0.78,0.11,0.17,0.025,0,"y");
+
+// The mouldboard, its lugs and both push arms form one rigid lever.
+const pivot=V(0.42,0.84,0), lever=group(chassis,...pivot.toArray());
+const blade=group(lever,-4.55,0,0);
+const mount=V(-2.735,2.75,0.92), lug=V(-4.38,0.39,0.92);
+function plate(parent,profile,mat,z,depth) {
+  const path=new T.Shape(profile.map(([x,y])=>new T.Vector2(x,y)));
+  const geo=new T.ExtrudeGeometry(path,{depth,bevelSegments:2,bevelSize:0.017,bevelThickness:0.014});
+  return mesh(parent,geo,mat,0,0,z-depth/2);
+}
+const lip=[];
+for(let j=0;j<=24;j++){
+  const u=j/24;
+  lip.push([-0.39+1.14*u*(1-u),-0.72+1.75*u]);
+}
+plate(blade,[...lip,...lip.slice().reverse().map(([x,y])=>[x+0.125,y])],steel,0,4.67);
+box(blade,edge,-0.31,1.04,0,0.26,0.135,4.81,0.026);
+box(blade,alloy,-0.405,-0.67,0,0.13,0.213,4.77,0.014).rotation.z=-0.31;
+box(blade,yellow,0.052,0.2,0,0.19,0.91,4.51,0.06);
+for(let i=-8;i<=8;i++) drum(blade,iron,-0.49,-0.684,i*0.267,0.046,0.047,"x",6);
+for(const s of [-1,1]){
+  plate(blade,[[-0.54,-0.74],[0.065,-0.71],[0.23,0.58],[-0.29,1.06],[-0.52,1.06],
+    [-0.31,0.47],[-0.31,-0.17]],yellow,2.36*s,0.115);
+  box(lever,yellow,-2.18,0,s*1.885,4.48,0.305,0.26,0.055);
+  box(lever,ochre,-2.16,-0.086,s*2.019,3.9,0.068,0.026);
+  for(const x of [-0.178,0.015]) for(const y of [-0.038,0.18])
+    drum(blade,ochre,x,y,s*2.432,0.043,0.029,"z",6);
+  // Rigid diagonal brace between the blade and the push arm.
+  const brace=group(lever,-3.72,0.435,s*1.885);
+  brace.rotation.z=-0.394;
+  turned(brace,steel,0,0,0,0.092,1.715,0.018);
+  for(const x of [-0.73,0.73]) turned(brace,ochre,x,0,0,0.125,0.16,0.02);
+  plate(lever,[[-3.37,0.12],[-2.8,0.12],[-3.1,0.36]],yellow,s*1.885,0.23);
+  for(const x of [0,-4.34]){
+    drum(lever,ochre,x,0,s*1.83,0.266,0.48);
+    drum(lever,iron,x,0,s*2.077,0.187,0.054);
+    drum(lever,alloy,x,0,s*2.11,0.082,0.05);
+    bolts(lever,x,0,s*2.118,0.133,6,0.025);
+  }
+  for(const dz of [-0.114,0.114]){
+    box(blade,edge,lug.x-blade.position.x,lug.y,s*lug.z+dz,0.32,0.38,0.068,0.03);
+    box(body,yellow,mount.x+0.12,mount.y,s*mount.z+dz,0.45,0.4,0.068,0.032);
+  }
+}
+
+// Local +X points from the moving blade pin to the fixed cylinder pin.
+const downLength=mount.distanceTo(lug.clone().add(pivot));
+const pistonOffset=downLength-0.946;
+const ports=[-1.042,-0.278], switchTime=14.95;
+const blue=std(0x0a91fe,0.08,0.31), red=std(0xff4217,0.08,0.31);
+// Vary the cross-section along and across the bore. Dark edges belong to
+// the moving piston and end stops, so this texture follows each oil volume.
+const oilShade=new Uint8Array(128*128*4);
+for(let j=0;j<128;j++) for(let i=0;i<128;i++){
+  const v=j/127,u=Math.min(i,127-i)/127;
+  const contact=0.55+0.45*smoothstep(0,0.09,u);
+  const k=contact*(0.47+0.45*Math.sin(v*Math.PI)+0.38*Math.exp(-(((v-0.86)/0.09)**2)));
+  oilShade.fill(Math.min(255,245*k),4*(128*j+i),4*(128*j+i)+3);
+  oilShade[4*(128*j+i)+3]=255;
+}
+const oilMap=new T.DataTexture(oilShade,128,128);
+oilMap.magFilter=oilMap.minFilter=T.LinearFilter;
+oilMap.needsUpdate=true;
+blue.map=red.map=oilMap;
+const ghost=yellow.clone();
+ghost.transparent=true;
+ghost.depthWrite=false;
+const cut=std(0xffcf60,0.42);
+const flowInk=new T.MeshBasicMaterial({color:0xfff9e8,toneMapped:false});
+function sleeve(parent,mat,x1,x2,outer,inner,front=false) {
+  // Extrude a closed annular half profile. The sawn edges have real thickness.
+  const shape=new T.Shape();
+  shape.absarc(0,0,outer,-Math.PI/2,Math.PI/2,false);
+  shape.absarc(0,0,inner,Math.PI/2,-Math.PI/2,true);
+  shape.closePath();
+  const geo=new T.ExtrudeGeometry(shape,{depth:x2-x1,curveSegments:24,bevelEnabled:false});
+  geo.rotateY(Math.PI/2);
+  if(front) geo.rotateX(Math.PI);
+  const {position:p,normal:n,uv}=geo.attributes;
+  for(let i=0;i<p.count;i++){
+    const y=p.getY(i),z=p.getZ(i),r=Math.hypot(y,z);
+    const radial=(n.getY(i)*y+n.getZ(i)*z)/r;
+    if(Math.abs(radial)>0.99) n.setXYZ(i,0,Math.sign(radial)*y/r,Math.sign(radial)*z/r);
+    uv.setXY(i,p.getX(i)/(x2-x1),0.5+y/(2*outer));
+  }
+  return mesh(parent,geo,mat,x1);
+}
+function eye(parent,x) {
+  turned(parent,yellow,x,0,0,0.128,0.159,0.011,0.087,"z");
+  turned(parent,iron,x,0,0,0.093,0.181,0.005,0.064,"z");
+  turned(parent,steel,x,0,0,0.066,0.309,0.005,0,"z");
+  for(const s of [-1,1]){
+    turned(parent,alloy,x,0,s*0.157,0.074,0.012,0.003,0.04,"z");
+    drum(parent,iron,x,0,s*0.166,0.055,0.012,"z",6);
+    drum(parent,alloy,x,0,s*0.174,0.051,0.012,"z",6);
+    drum(parent,steel,x,0,s*0.181,0.019,0.004,"z",6);
+  }
+}
+function makeLift() {
+  const root=group(scene), shaft=group(root), cap=group(root), gland=group(root);
+  const cover=group(root), barrel=group(root);
+  eye(cap,0);
+  turned(cap,ochre,-0.148,0,0,0.116,0.122,0.017);
+  turned(cap,yellow,-0.201,0,0,0.201,0.064,0.011);
+  turned(cap,iron,-0.234,0,0,0.192,0.013,0.003);
+  turned(cap,steel,-0.24,0,0,0.144,0.016,0.004);
+  sleeve(barrel,yellow,-1.085,-0.241,0.18,0.158);
+  sleeve(barrel,bore,-1.085,-0.241,0.158,0.145);
+  const skin=sleeve(cover,yellow,-1.085,-0.237,0.18,0.145,true);
+  for(const s of [-1,1]){
+    box(barrel,cut,-0.663,s*0.169,0,0.844,0.022,0.002);
+    box(barrel,alloy,-0.663,s*0.153,0,0.844,0.01,0.003);
+    box(barrel,iron,-0.663,s*0.146,0,0.844,0.004,0.003);
+  }
+  for(const x of ports){
+    sleeve(barrel,ochre,x-0.021,x+0.021,0.192,0.18);
+    drum(barrel,steel,x,0.2,-0.039,0.045,0.057,"y",6);
+    drum(barrel,iron,x,0.232,-0.039,0.035,0.012,"y");
+    drum(barrel,brass,x,0.249,-0.039,0.033,0.026,"y",6);
+    box(barrel,iron,x,0.177,0.002,0.033,0.067,0.005);
+  }
+  tube(barrel,iron,[[ports[0],0.254,-0.039],[-1.021,0.286,-0.039],
+    [-0.926,0.294,-0.039],[-0.32,0.294,-0.039],[-0.176,0.294,-0.039]],0.017);
+  tube(barrel,steel,[[ports[1],0.254,-0.039],[-0.26,0.279,0.035],[-0.193,0.29,0.055]],0.017);
+  for (const z of [-0.039,0.055]){
+    drum(barrel,alloy,-0.192,0.293,z,0.031,0.053,"x",6);
+    turned(barrel,iron,-0.161,0.293,z,0.027,0.016,0.003,0.015);
+    turned(barrel,steel,-0.226,0.293,z,0.024,0.023,0.004);
+  }
+  for(const x of [-0.933,-0.409]) turned(barrel,alloy,x,0.294,-0.039,0.022,0.034,0.004);
+  turned(gland,iron,-1.095,0,0,0.198,0.06,0.006,0.069);
+  turned(gland,steel,-1.092,0,0,0.199,0.014,0.002,0.192);
+  turned(gland,yellow,-1.132,0,0,0.186,0.037,0.006,0.069);
+  turned(gland,rubber,-1.156,0,0,0.103,0.029,0.004,0.069);
+  turned(gland,brass,-1.166,0,0,0.088,0.015,0.003,0.069);
+  for(let j=0;j<8;j++){
+    const y=0.146*Math.cos(j*TAU/8),z=0.146*Math.sin(j*TAU/8);
+    drum(gland,iron,-1.152,y,z,0.024,0.007,"x");
+    drum(gland,alloy,-1.163,y,z,0.018,0.019,"x",6);
+  }
+  eye(shaft,0);
+  turned(shaft,ochre,0.121,0,0,0.098,0.066,0.009);
+  turned(shaft,steel,0.156,0,0,0.081,0.022,0.004);
+  drum(shaft,chrome,(pistonOffset+0.14)/2,0,0,0.068,pistonOffset-0.14,"x",72);
+  const head=group(shaft,pistonOffset,0,0);
+  turned(head,brass,0,0,0,0.142,0.14,0.008);
+  for(const s of [-1,1]){
+    turned(head,rubber,s*0.044,0,0,0.145,0.021,0.004,0.132);
+    turned(head,iron,s*0.022,0,0,0.143,0.006,0.001,0.138);
+    turned(head,steel,s*0.068,0,0,0.101,0.012,0.003,0.068);
+  }
+  turned(head,alloy,0,0,0,0.144,0.033,0.003,0.138);
+  drum(head,iron,0.076,0,0,0.063,0.03,"x",6);
+  const oil=group(root);
+  const left=sleeve(oil,blue,0,1,0.144,0.069);
+  const right=sleeve(oil,red,0,1,0.144,0.001);
+  const channels=ports.map(x=>box(oil,blue,x,0.177,0.006,0.022,0.069,0.004));
+  const chevrons=[];
+  for(let i=0;i<5;i++){
+    const mark=group(oil);
+    for(const s of [-1,1]){
+      const stroke=box(mark,flowInk,0,s*0.007,0,0.024,0.006,0.002);
+      stroke.rotation.z=-s*0.73;
+      stroke.castShadow=false;
+    }
+    chevrons.push(mark);
+  }
+  const axis=new T.Line(new T.BufferGeometry().setFromPoints([V(-1.65,0,0),V(0.24,0,0)]),
+    new T.LineDashedMaterial({color:0xc7d4da,dashSize:0.043,gapSize:0.025,transparent:true}));
+  axis.computeLineDistances();
+  root.add(axis);
+  return {root,shaft,head,barrel,gland,cap,cover,skin,oil,left,right,channels,chevrons,axis};
+}
+const near=makeLift(), far=makeLift();
+function poseLift(lift,length,split,reveal,t) {
+  const {cap,shaft,gland,skin,cover,oil,left,right,channels,chevrons,axis}=lift;
+  // The guide slides down the rod, never through the wider piston.
+  shaft.position.x=-length-0.61*split;
+  cap.position.x=0.32*split;
+  gland.position.x=-1.012*split;
+  axis.visible=split>0.52;
+  axis.material.opacity=0.7*smoothstep(0.52,0.94,split);
+  // Pull the removable half toward the viewer before rolling it below the bore.
+  const roll=smoothstep(0.14,0.96,split);
+  cover.position.set(0,-0.354*roll,0.24*smoothstep(0,0.48,split)-0.155*roll);
+  cover.rotation.x=1.98*roll;
+  const open=reveal*(1-smoothstep(0.5,0.94,split));
+  skin.material=open>0?ghost:yellow;
+  skin.castShadow=open<0.15;
+  if(lift===near) ghost.opacity=1-open;
+  skin.visible=open<0.999;
+  oil.visible=lift===near && t>=10.83 && t<19.74;
+  if(!oil.visible) return;
+  const pulling=t<switchTime;
+  left.material=channels[0].material=pulling?red:blue;
+  right.material=channels[1].material=pulling?blue:red;
+  const pistonX=-length+pistonOffset;
+  left.position.x=-1.065;
+  left.scale.x=pistonX-0.07-left.position.x;
+  right.position.x=pistonX+0.07;
+  right.scale.x=-0.248-right.position.x;
+  // The oil on both sides travels in the direction of the piston. Hide
+  // each mark at the seals and ports, and stop the flow at full stroke.
+  const flow=pulling?at(t,11.68,14.12):at(t,15.7,18.1);
+  chevrons.forEach((mark,i)=>{
+    const x=-1.043+((i*0.154+2.31+1.28*pistonX)%0.77);
+    const clearance=Math.min(x-ports[0],ports[1]-x,Math.abs(x-pistonX)-0.078);
+    const size=flow*smoothstep(0.011,0.048,clearance);
+    mark.visible=size>0.01;
+    mark.position.set(x,0.106,0.005);
+    mark.scale.setScalar(size);
+    mark.rotation.z=pulling?0:Math.PI;
+  });
+}
+
+// Batch repeated rigid pieces, keeping the lever and cylinder pivots independent.
+function batch(group) {
+  group.updateWorldMatrix(true,true);
+  const inv=group.matrixWorld.clone().invert(), sets=new Map();
+  group.traverse(m=>{
+    if (!m.isMesh || m.material.transparent) return;
+    const key=m.geometry.id+"-"+m.material.id;
+    if (!sets.has(key)) sets.set(key,[]);
+    sets.get(key).push(m);
+  });
+  for(const pieces of sets.values()){
+    if(pieces.length<3) continue;
+    const first=pieces[0];
+    const inst=new T.InstancedMesh(first.geometry,first.material,pieces.length);
+    inst.receiveShadow=inst.castShadow=true;
+    pieces.forEach((m,i)=>{
+      inst.setMatrixAt(i,new T.Matrix4().multiplyMatrices(inv,m.matrixWorld));
+      m.removeFromParent();
+    });
+    group.add(inst);
+  }
+}
+batch(body);
+batch(lever);
+
+// Solve a perspective fit against the supporting planes of the view frustum.
+// A taller, steeper three-quarter view keeps the blade prominent on phones.
+const widePoints=[];
+function corners(list,x,y,z,w,h,d) {
+  for(const i of [-1,1]) for(const j of [-1,1]) for(const k of [-1,1])
+    list.push(V(x+i*w/2,y+j*h/2,z+k*d/2));
+}
+corners(widePoints,0,0.85,0,5.64,1.55,3.36);
+corners(widePoints,1.05,4.21,0,2.26,0.36,2.46);
+corners(widePoints,-1.18,3.1,0,3,0.16,1.98);
+corners(widePoints,2.45,2.54,0,0.88,0.86,2.92);
+widePoints.push(V(-0.55,4.42,-0.58),V(1.75,4.65,0.78));
+const bladePoints=[];
+corners(bladePoints,-0.21,0.16,0,0.68,1.92,4.86);
+const basis=new T.Matrix4(), up=V(0,1,0);
+function framing(pts,yaw,elevation,fw,fh) {
+  const eye=V(Math.sin(yaw)*Math.cos(elevation),Math.sin(elevation),Math.cos(yaw)*Math.cos(elevation));
+  basis.lookAt(eye,V(),up);
+  const right=V().setFromMatrixColumn(basis,0), top=V().setFromMatrixColumn(basis,1);
+  const sy=Math.tan(camera.fov*Math.PI/360)*fh, sx=sy*camera.aspect*fw/fh;
+  let l=-Infinity,r=l,b=l,a=l;
+  for(const p of pts) {
+    const x=p.dot(right)/sx, y=p.dot(top)/sy, z=p.dot(eye);
+    l=Math.max(l,z-x); r=Math.max(r,z+x);
+    b=Math.max(b,z-y); a=Math.max(a,z+y);
+  }
+  const target=right.multiplyScalar((r-l)*sx/2).addScaledVector(top,(a-b)*sy/2);
+  return {target,distance:Math.max(l+r,b+a)/2};
+}
+const ease=(t,a,b)=>smootherstep(a,b,t);
+function pose(t,st) {
+  const P=st.isPortrait;
+  const isolate=smoothstep(3.9,5.98,t)-smoothstep(19.34,21.4,t);
+  const split=ease(t,6.38,7.94)-ease(t,9.33,10.77);
+  const reveal=smoothstep(5.29,6.12,t)-smoothstep(19.03,19.72,t);
+  const retract=ease(t,11.68,14.12)-ease(t,15.7,18.1)+ease(t,21.55,23.52);
+  const lifted=0.154*retract;
+  lever.rotation.z=-lifted;
+  const pin=lug.clone().applyAxisAngle(V(0,0,1),-lifted).add(pivot);
+  const delta=mount.clone().sub(pin);
+  const length=delta.length(), angle=Math.atan2(delta.y,delta.x);
+  chassis.position.set(0,-(P?10.6:8.3)*isolate,-2.35*isolate);
+  floor.material.opacity=1-smoothstep(0.36,0.82,isolate);
+  chassis.visible=far.root.visible=isolate<0.995;
+  far.root.position.copy(mount).setZ(-mount.z).add(chassis.position);
+  far.root.rotation.z=angle;
+  poseLift(far,length,0,0,t);
+  near.root.position.copy(mount).lerp(V(0.85,1.75,0),isolate);
+  const sweep=smoothstep(5.5,9.48,t), returnArc=smoothstep(8.85,11.9,t);
+  const dock=smoothstep(17.8,20.7,t);
+  const closeTilt=P ? 1.06+0.043*sweep-0.068*returnArc+0.06*retract-0.087*dock :
+    0.10+0.108*sweep-0.052*returnArc-0.075*retract+0.086*dock;
+  near.root.rotation.z=lerp(angle,closeTilt,isolate);
+  poseLift(near,length,split,reveal,t);
+  near.root.updateMatrixWorld(true);
+
+  camera.aspect=st.W/st.H;
+  camera.fov=lerp(P?31:33,26,isolate);
+  const opening=smoothstep(-0.65,4.3,t), finish=smoothstep(20.65,24.45,t);
+  const wideYaw=P ? -1.19+0.49*opening-0.41*finish : -0.95+0.55*opening-0.41*finish;
+  const wideElev=P ? 0.54-0.125*opening+0.067*finish : 0.293-0.125*opening+0.081*finish;
+  // Look into opposite ends during disassembly, then favour the thin
+  // chamber as the piston nears each stop.
+  const strokeView=smoothstep(11.6,15.08,t)-smoothstep(15.12,18.93,t);
+  const detailYaw=-0.35+0.69*sweep-0.655*returnArc+0.52*strokeView;
+  const yaw=lerp(wideYaw,detailYaw,isolate);
+  const elev=lerp(wideElev,0.145-0.10*sweep+0.069*returnArc-0.056*strokeView,isolate);
+  // Narrow the shadow frustum with the camera. Preserve the ground shadow
+  // during the handoff, then resolve the small ridges and seals at close range.
+  const macro=smoothstep(0.75,1,isolate);
+  sun.shadow.camera.zoom=lerp(1,3.6,macro);
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias=lerp(0.008,0.0016,macro);
+  sun.shadow.bias=lerp(-0.00015,-0.000033,macro);
+  sun.target.position.set(0,1.75*macro,0);
+  sun.target.updateMatrixWorld();
+  sun.position.set(-6.5,9+1.75*macro,5.4);
+  // Keep a ground reference under the rising blade in the closing shot.
+  const wide=framing(widePoints.concat(bladePoints.map(v =>
+    v.clone().add(blade.position).add(pivot)
+  )),yaw,elev,P?0.918:0.89,P?0.508:0.808);
+  const close=[];
+  // Track only part of the stroke so the fixed pin still gives a reference.
+  const x0=-downLength-0.61*split-0.135+0.332*retract, x1=0.139+0.32*split;
+  corners(close,(x0+x1)/2,0,0,x1-x0,0.32,0.32);
+  corners(close,-0.66,0.065,0,1.02,0.53,0.41);
+  const roll=smoothstep(0.14,0.96,split);
+  corners(close,-0.662,-0.354*roll,0.1,0.85,0.36,0.36);
+  const detail=framing(close.map(p=>p.applyMatrix4(near.root.matrixWorld)),yaw,elev,
+    P?0.884:0.922,P?0.625:0.64);
+  // Move in on the newly pressurized port while the piston pauses to reverse.
+  const reversal=smoothstep(14.02,15.72,t)-smoothstep(15.72,17.96,t);
+  detail.distance*=1-0.058*reversal;
+  // Interpolate magnification logarithmically to avoid a small floating
+  // cylinder midway through either handoff. Follow its moving mount.
+  const dist=wide.distance*Math.pow(detail.distance/wide.distance,isolate);
+  const target=wide.target.sub(mount).multiplyScalar((1-isolate)*dist/wide.distance)
+    .addScaledVector(detail.target.clone().sub(near.root.position),isolate)
+    .add(near.root.position);
+  camera.position.set(0,0,dist).applyMatrix4(basis).add(target);
+  camera.lookAt(target);
+  camera.updateMatrixWorld(true);
+  camera.updateProjectionMatrix();
+  // Keep the fixed eye clear of the right edge at maximum retraction.
+  camera.projectionMatrix.elements[8]=P?0:0.063*isolate*retract;
+  camera.projectionMatrix.elements[9]=lerp(P?0.029:0.052,P?0.014:0.044-0.036*reversal,isolate);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  return {isolate};
+}
+
+const green="#61dc7a", white="#ffffff", hot="#ff754a", cool="#52c1ff";
+const heavy='Impact, Haettenschweiler, "Arial Black", "Helvetica Neue", sans-serif';
+const regular='Arial, Helvetica, sans-serif';
+const at=(t,a,b)=>smoothstep(a,a+0.22,t)*(1-smoothstep(b-0.22,b,t));
+function project(st,part,x=0,y=0,z=0) {
+  const point=part.localToWorld(V(x,y,z)).project(camera);
+  return [(point.x+1)*st.W/2,(1-point.y)*st.H/2];
+}
+function word(st,text,x,y,size,maxWidth,alpha,align="left",color=white,bold=false,role="title"){
+  if(alpha<=0.005) return;
+  st.drawText(text,x,y,{
+    alpha,size,maxWidth,align,color,role,baseline:"middle",
+    weight:bold?900:500,family:bold?heavy:regular,
+    shadowBlur:10,shadowColor:"#000d",strokeWidth:bold?2:3,strokeColor:"#080a0c9c"
+  });
+}
+// Each leader ends on a transformed part, even during the separation.
+function pinLabel(st,name,point,x,y,align,alpha,color=white,width=0.36){
+  if(alpha<0.005) return;
+  const {ctx:g,W,isPortrait:P}=st;
+  const offset=point[1]>y?1:-1, size=P?49:48;
+  const ax=x+(align==="left"?14:align==="right"?-14:0);
+  const ay=y+offset*(size*0.65+6);
+  g.save();
+  g.globalAlpha=alpha;
+  g.lineCap="round"; g.lineJoin="round";
+  g.beginPath(); g.moveTo(ax,ay);
+  g.lineTo(ax,lerp(ay,point[1],0.36)); g.lineTo(...point);
+  g.lineWidth=7; g.strokeStyle="#080c10ad"; g.stroke();
+  g.lineWidth=3; g.strokeStyle=color; g.stroke();
+  g.beginPath(); g.arc(...point,8,0,TAU);
+  g.fillStyle=color; g.fill(); g.lineWidth=3; g.strokeStyle="#161719"; g.stroke();
+  g.restore();
+  word(st,name,x,y,size,W*width,alpha,align,color,false,"label");
+}
+function motionArrow(st,t,sign,alpha) {
+  if(alpha<0.005) return;
+  const g=st.ctx;
+  const a=project(st,near.head,0,-0.247,0);
+  const b=project(st,near.head,0.206*sign,-0.247,0);
+  const len=Math.hypot(b[0]-a[0],b[1]-a[1]);
+  g.save(); g.translate(...a); g.rotate(Math.atan2(b[1]-a[1],b[0]-a[0]));
+  g.globalAlpha=alpha;
+  const stroke=sign>0?smoothstep(11.35,14.12,t):smoothstep(15.33,18.1,t);
+  g.translate(24*stroke-12,0);
+  g.beginPath(); g.moveTo(-len*0.63,-9); g.lineTo(len*0.3,-9);
+  g.lineTo(len*0.3,-23); g.lineTo(len*0.68,0); g.lineTo(len*0.3,23);
+  g.lineTo(len*0.3,9); g.lineTo(-len*0.63,9); g.closePath();
+  g.fillStyle=green; g.fill(); g.strokeStyle="#06180d"; g.lineWidth=3; g.stroke();
+  g.restore();
+}
+function annotate(t,st) {
+  const {safe:s,W,H,isPortrait:P}=st;
+  const mid=W/2, l=s.left+10, r=s.right-10;
+  const title=1-smoothstep(2.44,2.87,t);
+  if(P){
+    word(st,"Inside a",mid,s.top+60,85,s.w-32,title,"center",green);
+    word(st,"Bulldozer",mid,s.top+202,182,s.w-36,title,"center",white,true);
+  } else {
+    word(st,"Inside a",l+3,s.top+46,74,0.16*W,title,"left",green);
+    word(st,"Bulldozer",l,s.top+172,153,0.34*W,title,"left",white,true);
+  }
+  pinLabel(st,"Lift cylinder",project(st,near.root,-0.65,0.1,0.14),
+    l,s.top+(P?190:61),"left",at(t,2.88,5.36),white,0.57);
+  pinLabel(st,"Blade",project(st,blade,-0.147,0.32,0.93),
+    P?r:l,s.bottom-(P?90:42),P?"right":"left",at(t,2.88,4.33),green);
+
+  const parts=at(t,5.38,10.84);
+  pinLabel(st,"Piston rod",project(st,near.shaft,0.596,0,0.067),
+    P?l:W*0.26,s.bottom-(P?60:72),P?"left":"center",parts,white,0.5);
+  pinLabel(st,"Barrel",project(st,near.barrel,-0.49,0.167,0),
+    P?mid:W*0.748,s.top+(P?135:78),"center",parts,white);
+  pinLabel(st,"Piston",project(st,near.head,0,0.068,0.127),
+    P?l:W*0.33,s.top+(P?355:99),P?"left":"center",at(t,6,10.84),green);
+
+  // A single opacity envelope keeps both labels legible at the reversal.
+  const action=at(t,10.85,19.01);
+  const pull=t<switchTime;
+  if(action>0){
+    word(st,pull?"Retract":"Extend",P?mid:l,s.top+(P?91:70),P?140:112,
+      P?s.w-32:W*0.31,action,P?"center":"left",white,true);
+    const left=project(st,near.root,ports[0],0.206,0.009);
+    const right=project(st,near.root,ports[1],0.206,0.009);
+    pinLabel(st,pull?"Oil in":"Oil out",left,P?l:W*0.41,P?H*0.449:s.top+74,
+      P?"left":"center",action,pull?hot:cool);
+    pinLabel(st,pull?"Oil out":"Oil in",right,P?W*0.392:W*0.84,P?s.top+301:s.top+74,
+      "center",action,pull?cool:hot);
+    motionArrow(st,t,pull?1:-1,action);
+    word(st,pull?"Rod pulls in":"Rod pushes out",mid,s.bottom-(P?46:48),P?63:54,
+      s.w-28,action,"center",green,false,"caption");
+  }
+  pinLabel(st,"Lift cylinder",project(st,near.root,-0.69,0.108,0.143),
+    l,s.top+(P?194:74),"left",at(t,19.01,20.98),white,0.57);
+  const end=smoothstep(21.17,21.48,t);
+  word(st,"Blade lift",P?mid:l,s.top+(P?99:78),P?155:131,
+    P?s.w-30:W*0.36,end,P?"center":"left",white,true);
+  pinLabel(st,"Blade",project(st,blade,-0.196,0.65,0.75),
+    P?r:l,s.bottom-(P?64:48),P?"right":"left",end,green);
+}
+stage.start((t,st)=>{
+  const {isolate}=pose(t,st);
+  const {W,H,ctx}=st;
+  const fade=ctx.createLinearGradient(0,0,0,H);
+  fade.addColorStop(0,"#030405");
+  fade.addColorStop(0.56,"#272b30");
+  fade.addColorStop(1,"#090a0c");
+  ctx.fillStyle="#030405"; ctx.fillRect(0,0,W,H);
+  ctx.globalAlpha=isolate; ctx.fillStyle=fade; ctx.fillRect(0,0,W,H); ctx.globalAlpha=1;
+  const {renderer,canvas}=world;
+  if(canvas.width!==W || canvas.height!==H) renderer.setSize(W,H,false);
+  renderer.render(scene,camera);
+  ctx.drawImage(canvas,0,0,W,H);
+  const shade=ctx.createLinearGradient(0,0,0,H);
+  shade.addColorStop(0,"#0009"); shade.addColorStop(0.19,"#0000");
+  shade.addColorStop(0.79,"#0000"); shade.addColorStop(1,"#0007");
+  ctx.fillStyle=shade; ctx.fillRect(0,0,W,H);
+  annotate(t,st);
+});
+</script>
+</body>
+</html>

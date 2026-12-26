@@ -1,0 +1,39 @@
+{
+  "name": "sim-film-project",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sim toolkit plus the Remotion path. Remotion has its own licence: read references/remotion.md in the skill first.",
+  "scripts": {
+    "sims": "node sims/build.mjs",
+    "capture": "node sims/capture.mjs",
+    "sheet": "node scripts/sheet.mjs",
+    "wave": "node scripts/wave.mjs",
+    "test:sims": "node --test sims/kit/runtime.test.mjs",
+    "studio": "node scripts/remotion.mjs studio",
+    "still": "node scripts/remotion.mjs still EffortVideo",
+    "draft": "node scripts/remotion.mjs render EffortVideo out/draft.mp4 --scale=0.5 --crf=28",
+    "render": "node scripts/remotion.mjs render EffortVideo out/effort-silent.mp4",
+    "sfx": "node scripts/py.mjs -m sfx sfx/cues/effort.py",
+    "mux": "ffmpeg -loglevel error -y -i out/effort-silent.mp4 -i public/sfx.wav -map 0:v -map 1:a -c:v copy -bsf:v h264_metadata=transfer_characteristics=13 -color_trc iec61966-2-1 -c:a aac -b:a 256k -movflags +faststart -shortest out/effort.mp4",
+    "build": "npm run sfx && npm run render && npm run mux",
+    "cover": "node scripts/remotion.mjs still ArticleCover out/article-cover.png",
+    "gif": "ffmpeg -loglevel error -y -i out/effort.mp4 -vf \"fps=12,scale=420:-1:flags=lanczos,hqdn3d=4:4:6:6,split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle\" out/preview.gif",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource/instrument-serif": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "@remotion/cli": "4.0.529",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.529"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "esbuild": "0.28.1",
+    "playwright": "1.63.0",
+    "three": "0.186.1",
+    "typescript": "5.9.3"
+  }
+}

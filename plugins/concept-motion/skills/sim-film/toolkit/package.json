@@ -1,0 +1,21 @@
+{
+  "name": "sim-film-project",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "One film as a web page whose render(t) is a pure function of time, captured frame by frame to video.",
+  "scripts": {
+    "sims": "node sims/build.mjs",
+    "capture": "node sims/capture.mjs",
+    "sheet": "node scripts/sheet.mjs",
+    "wave": "node scripts/wave.mjs",
+    "test:sims": "node --test sims/kit/runtime.test.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "esbuild": "0.28.1",
+    "playwright": "1.63.0",
+    "three": "0.186.1"
+  }
+}

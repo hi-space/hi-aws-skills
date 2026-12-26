@@ -1,0 +1,24 @@
+<template>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+#root { position: absolute; inset: 0; font-family: "Pretendard"; font-weight: 800; color: var(--ink); letter-spacing: -0.03em; word-break: keep-all; }
+.box { position: absolute; left: 110px; top: 84px; white-space: nowrap; }
+.term { font-size: 42px; line-height: 1.2; color: var(--accent); letter-spacing: -0.01em; margin-bottom: 14px; }
+.line { font-size: 88px; line-height: 1.2; }
+.w { display: inline-block; }
+.a { color: var(--accent); }
+</style>
+<div id="root" data-composition-id="fixed" data-width="1920" data-height="1080">
+<div id="fixed-text" class="clip box" data-start="0" data-duration="4.1" data-track-index="1"><div id="fixed-in"><div id="fixed-term" class="term">병렬 처리(Parallel Processing)</div><div id="fixed-1" class="line"><span class="w">프레스</span> <span class="w">두</span> <span class="w">대가</span> <span class="w">동시에</span> <span class="w">가공하면</span></div><div id="fixed-2" class="line a"><span class="w">대기열이</span> <span class="w">줄어듭니다</span></div></div></div>
+</div>
+<script>
+(() => {
+const tl = gsap.timeline({ paused: true });
+const words = (line, at) => tl.fromTo(line + " .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.08 }, at);
+tl.fromTo("#fixed-term", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.05);
+words("#fixed-1", 0.1);
+words("#fixed-2", 1.35);
+window.__timelines["fixed"] = tl;
+})();
+</script>
+</template>

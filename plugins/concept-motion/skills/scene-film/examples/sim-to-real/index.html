@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko" data-composition-variables='[{"id": "samples", "type": "number", "label": "Exposures per frame", "default": 24, "min": 1, "max": 128, "step": 1}, {"id": "ink", "type": "color", "label": "Text", "default": "#1c2426"}, {"id": "accent", "type": "color", "label": "Accent", "default": "#b83a05"}, {"id": "box", "type": "color", "label": "Accent on green", "default": "#ffdf70"}]'>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<title>로봇의 Sim-to-Real 학습 과정</title>
+<script src="assets/vendor/gsap.min.js"></script>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: #c4d0d3; }
+#root { position: relative; width: 100%; height: 100%; font-family: "Pretendard"; }
+#world { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+#labels { position: absolute; inset: 0; z-index: 2; }
+#labels svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#labels line { stroke: var(--ink); stroke-width: 4; stroke-linecap: round; opacity: 0; }
+.tag { position: absolute; left: 0; top: 0; font-size: 44px; font-weight: 800; color: var(--ink); white-space: nowrap; opacity: 0; letter-spacing: -0.01em; }
+.tag small { font-size: 34px; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="40" data-width="1920" data-height="1080">
+<canvas id="world" class="clip" data-start="0" data-duration="40" data-track-index="0" data-layout-allow-overflow></canvas>
+<div id="labels"><svg viewBox="0 0 1920 1080"><line id="l-cam-line" /><line id="l-pol-line" /><line id="l-mot-line" /></svg>
+<div id="l-cam" class="tag">카메라 → 이미지</div><div id="l-pol" class="tag">정책<small>(Policy)</small></div><div id="l-mot" class="tag">관절 각도 → 모터</div></div>
+<div id="problem" data-composition-id="problem" data-composition-src="compositions/problem.html" data-start="0" data-duration="6.6" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<div id="simulation" data-composition-id="simulation" data-composition-src="compositions/simulation.html" data-start="7" data-duration="6.6" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<div id="randomize" data-composition-id="randomize" data-composition-src="compositions/randomize.html" data-start="13.75" data-duration="8.25" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<div id="policysim" data-composition-id="policysim" data-composition-src="compositions/policysim.html" data-start="22.0" data-duration="1.3" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<div id="transfer" data-composition-id="transfer" data-composition-src="compositions/transfer.html" data-start="24.0" data-duration="5.9" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<div id="feedback" data-composition-id="feedback" data-composition-src="compositions/feedback.html" data-start="30.4" data-duration="2.6" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<div id="retrain" data-composition-id="retrain" data-composition-src="compositions/retrain.html" data-start="33.4" data-duration="2.5" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<div id="close" data-composition-id="close" data-composition-src="compositions/close.html" data-start="36.4" data-duration="3.6" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+<audio id="mix" class="clip" src="assets/audio/mix.wav" data-start="0" data-duration="40" data-volume="1" data-track-index="2"></audio>
+</div>
+<script>window.__timelines = window.__timelines || {}; const tl = gsap.timeline({ paused: true }); tl.to({}, { duration: 40 }, 0); window.__timelines["main"] = tl;</script>
+<script type="module" src="assets/render.js"></script>
+</body>
+</html>

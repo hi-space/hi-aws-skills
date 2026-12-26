@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How Gate Voltage Controls Current in an N-Channel MOSFET</title>
+  <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { clamp, lerp, smoothstep, TAU } from "/core/runtime/motion.js";
+
+// Keep line breaks semantic and derive the stage transcript from the same copy.
+const captions = [
+  [0, 3.1, ["What controls the current", "in this MOSFET?"],
+    ["What controls", "the current", "in this MOSFET?"]],
+  [3.1, 5.5, ["Lower the gate voltage", "and the current stops."]],
+  [5.5, 9, ["An insulator separates", "the gate from the silicon."]],
+  [9, 13, ["A positive gate attracts", "electrons to the surface."]],
+  [13, 15.7, ["Electrons flow from source to drain."]],
+  [15.7, 18.5, ["Conventional current", "flows the other way."]],
+  [18.5, 21.1, ["The battery voltage stays the same."],
+    ["The battery voltage", "stays the same."]],
+  [21.1, 24, ["A higher gate voltage", "lets more current flow."]]
+].map(([start, end, portrait, lines = portrait]) => ({
+  start, end, text: portrait.join(" "), portrait, lines
+}));
+const st = new ExplainerStage({
+  id: "intuitive-physics", title: document.title, bg: "#000000",
+  duration: 24.0, fps: 30, captions,
+  chapters: [
+    { start: 0, end: 5.5, title: "Drain current" },
+    { start: 5.5, end: 9, title: "The insulated gate" },
+    { start: 9, end: 13, title: "Electric field" },
+    { start: 13, end: 18.5, title: "Electron flow" },
+    { start: 18.5, end: 24, title: "Gate voltage" }
+  ],
+  events: [
+    { t: 3.24, sfx: "click", gain: 0.25 },
+    { t: 5.32, sfx: "whoosh", gain: 0.18 },
+    { t: 7.7, sfx: "pop", gain: 0.13 },
+    { t: 9.1, sfx: "riser", gain: 0.1 },
+    { t: 12.4, sfx: "chime", gain: 0.14 },
+    { t: 15.7, sfx: "data_tick", gain: 0.16 },
+    { t: 18.3, sfx: "whoosh", gain: 0.18 },
+    { t: 21.16, sfx: "click", gain: 0.25 }
+  ]
+});
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setClearColor(0x000000);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 80);
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const up = V(0, 1, 0);
+const deg = Math.PI / 180;
+const { sin, cos, PI } = Math;
+function light(color, intensity, x, y, z) {
+  const lamp = new THREE.DirectionalLight(color, intensity);
+  lamp.position.set(x, y, z);
+  scene.add(lamp);
+  return lamp;
+}
+// Keep a dark underside on the metal. The high back light catches the rolled
+// edges without lifting the black background or bleaching the large flat faces.
+scene.add(new THREE.HemisphereLight(0xeaf1ff, 0xac99e8, 0.62));
+const key = light(0xfff5e2, 2.85, -5, 9, 5);
+key.castShadow = true;
+Object.assign(key.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 0.5, far: 26 });
+key.shadow.camera.updateProjectionMatrix();
+key.shadow.mapSize.set(1536, 1536);
+key.shadow.normalBias = 0.012;
+key.shadow.bias = -0.00025;
+light(0xb3dbff, 1.9, 5, 2.6, -5.5);
+light(0xfffaff, 0.67, 4, 0.5, 6);
+
+// The frustum is offset so the model and its projected labels share a pixel origin.
+function orbit(azimuth, elevation, scale, cx, cy) {
+  const a = azimuth * deg, e = elevation * deg;
+  camera.position.set(30 * sin(a) * cos(e), 30 * sin(e), 30 * cos(a) * cos(e));
+  camera.lookAt(0, 0, 0);
+  Object.assign(camera, {
+    left: -cx / scale, right: (st.W - cx) / scale,
+    top: cy / scale, bottom: (cy - st.H) / scale
+  });
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+}
+function project(x, y, z) {
+  const v = V(x, y, z).project(camera);
+  return [(1 + v.x) * st.W / 2, (1 - v.y) * st.H / 2];
+}
+
+const enamel = (color, specular = 0x444444, shininess = 42) =>
+  new THREE.MeshPhongMaterial({ color, specular, shininess });
+const gold = enamel(0xffbf17, 0xffeb91, 48);
+const cobalt = enamel(0x142aff, 0x7193ff, 58);
+const blue = enamel(0x349fff, 0xbbebff);
+const red = enamel(0xff0710, 0xb04a3e, 47);
+const green = enamel(0x23ee35, 0x88db82, 44);
+const silver = enamel(0xdce5fb, 0xffffff);
+const dark = enamel(0x1b2033);
+const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const unitBox = new THREE.BoxGeometry();
+const sphere = new THREE.SphereGeometry(1, 24, 16);
+const cylinder = new THREE.CylinderGeometry(1, 1, 1, 56);
+function group(parent) {
+  const g = new THREE.Group();
+  parent.add(g);
+  return g;
+}
+function mesh(parent, geometry, material, x, y, z) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = material !== white;
+  parent.add(m);
+  return m;
+}
+function box(g, mat, x, y, z, w, h, d, bevel = 0) {
+  if (bevel) return mesh(g, new RoundedBoxGeometry(w, h, d, 2, bevel), mat, x, y, z);
+  const m = mesh(g, unitBox, mat, x, y, z);
+  m.scale.set(w, h, d);
+  return m;
+}
+function drum(g, mat, x, y, z, radius, height) {
+  const m = mesh(g, cylinder, mat, x, y, z);
+  m.scale.set(radius, height, radius);
+  return m;
+}
+function ball(g, mat, x, y, z, r) {
+  const m = mesh(g, sphere, mat, x, y, z);
+  m.scale.setScalar(r);
+  return m;
+}
+function rod(g, mat, a, b, r) {
+  const diff = b.clone().sub(a);
+  const m = drum(g, mat, ...a.clone().lerp(b, 0.5).toArray(), r, diff.length());
+  m.quaternion.setFromUnitVectors(up, diff.normalize());
+  return m;
+}
+function ring(g, mat, x, y, z, r, tube) {
+  const m = mesh(g, new THREE.TorusGeometry(r, tube, 16, 96), mat, x, y, z);
+  m.rotation.x = PI / 2;
+  return m;
+}
+// Revolve a single profile so the bevel, shoulder and point share an axis.
+const arrowProfile = [
+  [0, 0], [0.47, 0], [0.53, 0.006], [0.55, 0.014], [0.55, 0.028],
+  [0.55, 0.627], [0.55, 0.64], [0.6, 0.65], [0.95, 0.65],
+  [1, 0.659], [1, 0.671], [0.956, 0.687], [0.04, 0.99], [0, 1]
+];
+function revolve(profile) {
+  return new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 48);
+}
+const arrowGeo = revolve(arrowProfile);
+const longArrowGeo = revolve(arrowProfile.map(([x, y]) => [x, y < 0.5 ? y : 0.55 + 0.45 * y]));
+function arrow(g, mat, start, end, radius) {
+  const delta = end.clone().sub(start);
+  const geo = delta.length() > 13 * radius ? longArrowGeo : arrowGeo;
+  const m = mesh(g, geo, mat, ...start.toArray());
+  m.quaternion.setFromUnitVectors(up, delta.clone().normalize());
+  m.scale.set(radius, delta.length(), radius);
+  return m;
+}
+
+// Pass the highlight from one arrow to the next in circuit order.
+// Never slide an arrow backwards along the conductor during a reset.
+function currentArrow(parent, a, b, radius) {
+  const mat = red.clone();
+  const m = arrow(parent, mat, a, b, radius);
+  const length = m.scale.y;
+  return (strength, phase) => {
+    const show = smoothstep(0.01, 0.15, strength);
+    m.visible = show > 0.14;
+    const pulse = (0.5 + 0.5 * cos(TAU * phase)) ** 5;
+    const r = radius * Math.sqrt(strength) * (1 + 0.06 * pulse) * show;
+    m.scale.set(r, length * (0.8 + 0.2 * strength) * show, r);
+    mat.emissive.setRGB(0.045 + 0.4 * pulse, 0.018 * pulse, 0.006 * pulse);
+  };
+}
+function sign(g, mat, x, y, z, length, plus) {
+  box(g, mat, x, y, z, length, length * 0.19, 0.023);
+  if (plus) box(g, mat, x, y, z, length * 0.19, length, 0.024);
+}
+
+function symbol(g, y, on) {
+  ring(g, cobalt, 0, y, 0, 1.33, 0.112);
+  ring(g, blue, 0, y + 0.09, 0, 1.33, 0.032);
+  box(g, cobalt, -0.67, y, 0, 0.16, 0.18, 1.99, 0.018);
+  box(g, cobalt, -1.19, y, 0, 1.09, 0.16, 0.15);
+  for (const z of [-0.67, 0, 0.67]) {
+    box(g, blue, -0.28, y, z, 0.15, 0.16, 0.49);
+    box(g, cobalt, 0.11, y, z, 0.8, 0.14, 0.13);
+  }
+  box(g, cobalt, 0.48, y, 0.34, 0.14, 0.14, 0.81);
+  arrow(g, silver, V(0.48, y + 0.13, 0), V(-0.20, y + 0.13, 0), 0.15);
+  ball(g, blue, 0.48, y, 0.67, 0.12);
+  box(g, on, -0.28, y + 0.09, 0, 0.1, 0.04, 1.83);
+}
+
+// The control is a voltage divider. The matching ground symbols share the source node.
+function circuit(portrait) {
+  const g = group(scene);
+  const h = portrait ? 3.27 : 1.42, d = 2.64;
+  const left = portrait ? -4.81 : -5.46, right = portrait ? 4.75 : 5.35;
+  const source = 0.48;
+  const channel = enamel(0x51deff);
+  symbol(g, h, channel);
+  // Each folded bus is one continuous extrusion, including both corners.
+  function rail(y, outline) {
+    const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.074, bevelSize: 0.019, bevelThickness: 0.021, bevelSegments: 2
+    });
+    mesh(g, geo, gold, 0, y - 0.037, 0).rotation.x = -PI / 2;
+  }
+  const w = 0.17;
+  rail(h, [[left-w, w], [left-w, -d-w], [right+w, -d-w], [right+w, w],
+    [right-w, w], [right-w, -d+w], [left+w, -d+w], [left+w, w]]);
+  rail(-h, [[source-w, d+w], [source-w, d-w], [right-w, d-w], [right-w, -w],
+    [right+w, -w], [right+w, d+w]]);
+  for (const s of [-1, 1]) {
+    box(g, cobalt, source, h, s * (d + 0.67) / 2, 0.17, 0.17, d - 0.67, 0.017);
+  }
+  box(g, cobalt, source, 0, d, 0.18, 2 * h, 0.18, 0.02);
+  for (const [x, y, z] of [[source, h, -d], [source, -h, d], [source, h, d]]) {
+    drum(g, blue, x, y, z, 0.154, 0.20);
+    drum(g, silver, x, y + 0.105, z, 0.074, 0.03);
+  }
+  function ground(x, y, z) {
+    box(g, gold, x, y - 0.18, z, 0.065, 0.36, 0.065);
+    for (let i = 0; i < 3; i++) box(g, gold, x, y - 0.36 - i * 0.105, z, 0.61 - i * 0.21, 0.054, 0.07);
+  }
+  ground(source, -h, d);
+  const controlY = h - 0.71;
+  ground(left, controlY - 0.58, 0);
+  const dial = group(g);
+  dial.position.set(left, controlY, 0);
+  dial.rotation.y = 1.05;
+  drum(g, gold, left, h - 0.08, 0, 0.14, 0.16);
+  drum(dial, green, 0, 0, 0, 0.637, 0.35).rotation.x = PI / 2;
+  const dialFace = enamel(0xe5eeff, 0x383838);
+  dialFace.emissive.setRGB(0.26, 0.28, 0.31);
+  drum(dial, dialFace, 0, 0, 0.18, 0.57, 0.035).rotation.x = PI / 2;
+  ring(dial, green, 0, 0, 0.17, 0.595, 0.045).rotation.x = 0;
+  ring(dial, dark, 0, 0, 0.195, 0.55, 0.015).rotation.x = 0;
+  for (let i = -5; i <= 5; i++) {
+    const a = i * 0.24;
+    box(dial, i > 2 ? red : dark, sin(a) * 0.455, cos(a) * 0.455, 0.21,
+      0.036, i % 5 === 0 ? 0.12 : 0.075, 0.024).rotation.z = -a;
+  }
+  sign(dial, dark, -0.365, -0.133, 0.21, 0.16, false);
+  sign(dial, dark, 0.365, -0.133, 0.21, 0.16, true);
+  const needle = group(dial);
+  needle.position.set(0, -0.15, 0.255);
+  arrow(needle, red, V(0, 0, 0), V(0, 0.545, 0), 0.067);
+  ball(dial, dark, 0, -0.15, 0.258, 0.083);
+
+  rod(g, gold, V(left + 0.295, controlY, -0.5), V(left + 0.84, controlY, 0), 0.075);
+  box(g, gold, left + 0.96, controlY, 0, 0.47, 0.1, 0.29, 0.018);
+  box(g, gold, -1.92, controlY, 0, 0.54, 0.1, 0.29, 0.018);
+  box(g, cobalt, -1.72, h - 0.355, 0, 0.16, 0.84, 0.15, 0.016);
+  const wire = [V(left + 1.12, controlY, 0)];
+  for (let i = 0; i < 7; i++) {
+    wire.push(V(lerp(left + 1.12, -2.1, (i + 0.5) / 7), controlY + (i % 2 ? -0.18 : 0.18), 0));
+  }
+  wire.push(V(-2.1, controlY, 0));
+  const stripe = V(0, 0.018, 0.055);
+  for (let i = 1; i < wire.length; i++) {
+    rod(g, cobalt, wire[i-1], wire[i], 0.068);
+    rod(g, white, wire[i-1].clone().add(stripe), wire[i].clone().add(stripe), 0.028);
+    if (i < wire.length - 1) {
+      ball(g, cobalt, ...wire[i].toArray(), 0.068);
+      ball(g, white, ...wire[i].clone().add(stripe).toArray(), 0.028);
+    }
+  }
+
+  const cell = group(g);
+  cell.position.x = right;
+  cell.rotation.y = 0.54;
+  const half = h - 0.18;
+  const band = portrait ? 0.82 : 0.49;
+  drum(cell, dark, 0, 0, 0, 0.402, 2 * half - 0.1);
+  for (const side of [-1, 1]) {
+    const y = side * (half - band / 2);
+    drum(cell, gold, 0, y, 0, 0.421, band);
+    drum(cell, dark, 0, side * half, 0, 0.358, 0.021);
+    drum(cell, silver, 0, side * (h - 0.1), 0, 0.22, 0.2);
+    ring(cell, gold, 0, side * half, 0, 0.38, 0.044);
+    ring(cell, gold, 0, side * (half - band), 0, 0.405, 0.017);
+    sign(cell, dark, 0, y, 0.431, portrait ? 0.38 : 0.286, side > 0);
+  }
+  drum(cell, gold, 0, 0, 0, 0.416, portrait ? 0.68 : 0.34);
+  // One double-ended voltage marker with fixed-size tips even on the tall cell.
+  const tip = arrowProfile.slice(5).map(([x, y]) => [0.168 * x, h - 1.46 * (1 - y)]);
+  const marker = revolve([...tip].reverse().map(([x, y]) => [x, -y]).concat(tip));
+  mesh(cell, marker, green, 0.85, 0, 0);
+
+  // Leave space for the heads at the two bends, the gate ring and the cell.
+  const top = h + 0.35, bottom = -h + 0.35;
+  const arrows = [
+    currentArrow(g, V(right, top, -0.18), V(right, top, -d + 0.17), 0.31),
+    currentArrow(g, V(right - 0.91, top, -d), V(source + 0.5, top, -d), 0.33),
+    currentArrow(g, V(source, top, -d - 0.19), V(source, top, -1.18), 0.256),
+    currentArrow(g, V(source - 0.62, h - 0.23, d), V(source - 0.62, -h + 0.1, d), 0.33),
+    currentArrow(g, V(source + 0.56, bottom, d), V(right - 0.36, bottom, d), 0.33),
+    currentArrow(g, V(right, bottom, d - 0.31), V(right, bottom, 0.7), 0.275),
+    currentArrow(cell, V(-0.82, -h + 0.6, 0), V(-0.82, h - 0.05, 0), 0.302)
+  ];
+  function update(t) {
+    const back = t >= 18.5;
+    const voltage = back ? 0.55 + 0.45 * smoothstep(21.1, 22.8, t) : 1 - smoothstep(3.15, 4.78, t);
+    needle.rotation.z = lerp(0.86, -0.86, voltage);
+    const flow = smoothstep(0.21, 0.98, voltage);
+    channel.color.setRGB(0.04, 0.12 + 0.68 * flow, 0.55 + 0.45 * flow);
+    channel.emissive.setRGB(0, flow * 0.35, flow * 0.42);
+    arrows.forEach((updateArrow, i) => updateArrow(flow, t * 0.56 - i / arrows.length));
+    const phase = back ? (t - 18.5) / 5.5 : t / 5.5;
+    // Close on the switch as the current dies. Retrace the orbit for the
+    // second experiment so the high-current views have matching geometry.
+    const track = back ? 1 - phase : phase;
+    const arc = sin(track * PI);
+    const yaw = lerp(26, 43, track) + (portrait ? 4 : 0);
+    orbit(yaw, portrait ? 30 + 5 * arc : 22.5 + 3.5 * arc - track,
+      portrait ? 85 + 4 * track : 121 + 7 * track - 5 * arc,
+      st.W * 0.466 + (portrait ? 10 : 36) * track, portrait ? 974 : 534);
+    return { flow, h, d, right, source };
+  }
+  return { g, update };
+}
+
+// Exploded cross section. Positive gate charge and the field appear before
+// inversion. The gate remains insulated throughout the demonstration.
+function section(portrait) {
+  const g = group(scene);
+  const slab = enamel(0x4b2a9c, 0x493b9d);
+  const well = enamel(0x1c5eea);
+  const oxide = enamel(0xbfe6ff, 0xe9faff);
+  const cyan = enamel(0x1fbaf7, 0xa0edff, 67);
+  const surface = enamel(0x1138ba);
+  const depth = portrait ? 4.6 : 3.2, front = depth / 2;
+  const bottom = portrait ? 3.45 : 1.88;
+  const junction = portrait ? 1.23 : 0.81;
+  const gateHalf = portrait ? 0.45 : 0.29;
+  const film = portrait ? 0.24 : 0.15;
+  const gate = group(g), dielectric = group(g);
+  box(g, slab, 0, -(bottom + junction) / 2, 0, 10.4, bottom - junction, depth);
+  box(g, slab, 0, -(junction + 0.3) / 2, 0, 5.2, junction - 0.3, depth);
+  box(g, surface, 0, -0.15, 0, 5.2, 0.3, depth);
+  box(g, cobalt, 0, -bottom, 0, 10.46, 0.12, depth + 0.06, 0.029);
+
+  // Keep the minus signs centered on their spheres throughout the orbit.
+  const electrons = [];
+  function electron(r) {
+    const particle = group(g);
+    ball(particle, cyan, 0, 0, 0, r);
+    sign(particle, white, 0, 0, r + 0.005, r * 1.17, false);
+    electrons.push(particle);
+    return particle;
+  }
+  for (const side of [-1, 1]) {
+    const x = side * 3.9;
+    box(g, well, x, -junction / 2, 0, 2.6, junction, depth);
+    box(g, gold, x, 0.09, 0, 1.96, 0.18, depth - 0.36, 0.04);
+    drum(g, gold, x, 0.37, 0, 0.33, 0.46);
+    ring(g, gold, x, 0.25, 0, 0.36, 0.088);
+    box(g, gold, side * 4.73, 0.63, 0, 2.05, 0.14, 0.37, 0.025);
+    for (let i = 0; i < 5; i++) {
+      electron(portrait ? 0.195 : 0.17).position.set(x + 0.47 * (i - 2), -junction * 0.65, front + 0.048);
+    }
+  }
+  box(dielectric, oxide, 0, 0, 0, 5.28, film, depth + 0.03, 0.026);
+  box(gate, cobalt, 0, 0, 0, 5.14, 2 * gateHalf, depth - 0.24, 0.054);
+  box(gate, blue, 0, -gateHalf, 0, 5.16, 0.07, depth - 0.22, 0.015);
+  drum(gate, gold, 0, gateHalf + 0.11, 0, 0.32, 0.26);
+  ring(gate, gold, 0, gateHalf + 0.06, 0, 0.36, 0.09);
+  box(gate, gold, 0, gateHalf + 0.26, -front / 2, 0.33, 0.14, front + 0.37, 0.023);
+
+  const field = [], charges = [];
+  for (let i = -3; i <= 3; i++) {
+    const x = i * 0.73, charge = group(gate);
+    charge.position.set(x, 0, front - 0.103);
+    sign(charge, white, 0, 0, 0, portrait ? 0.38 : 0.286, true);
+    charges.push(charge);
+    field.push(arrow(g, green, V(x, 1, front - 0.51), V(x, 0, front - 0.51), 0.148));
+  }
+  const carriers = [];
+  // Two distinct tracks: one on the cut face and one on the exposed top.
+  // Space them in depth so neither row disappears behind the oxide.
+  for (let row = 0; row < 2; row++) {
+    const count = portrait ? 8 : 9;
+    for (let i = 0; i < count; i++) {
+      const particle = electron((row ? 0.148 : 0.187) * (portrait ? 1.16 : 1));
+      carriers.push({ particle, row, offset: (i + 0.5 - 0.36 * row) / count });
+    }
+  }
+  const arrows = [1, 0, -1].map(i => currentArrow(g,
+    V(3.18 * i + 1.27, -bottom * 0.7, front + 0.34),
+    V(3.18 * i - 1.27, -bottom * 0.7, front + 0.34), portrait ? 0.37 : 0.29));
+
+  function update(t) {
+    const p = (t - 5.5) / 13;
+    const lifted = smoothstep(5.78, 8.13, t);
+    const voltage = smoothstep(9, 11.68, t);
+    const flow = smoothstep(15.7, 16.36, t);
+    gate.position.y = lerp(film + gateHalf + 0.035, portrait ? 4.82 : 2.41, lifted);
+    dielectric.position.y = lerp(film / 2, portrait ? 1.74 : 0.99, smoothstep(6.35, 8.46, t));
+    const inversion = smoothstep(9.85, 12.4, t);
+    surface.color.copy(slab.color).lerp(blue.color, 0.73 * inversion);
+    surface.emissive.setRGB(0, 0.11 * inversion, 0.34 * inversion);
+    for (const c of charges) {
+      c.visible = voltage > 0.002;
+      c.scale.setScalar(Math.sqrt(voltage));
+    }
+    for (const m of field) {
+      const size = smoothstep(9.16, 10.55, t);
+      const r = (portrait ? 0.185 : 0.145) * (0.7 + 0.3 * voltage) * size;
+      m.visible = size > 0.002;
+      m.position.y = gate.position.y - gateHalf - 0.035;
+      m.scale.set(r, (m.position.y - dielectric.position.y - film / 2) * size, r);
+    }
+    // Integral of the smooth onset gives a continuous speed at both ends.
+    const u = clamp((t - 11.8) / 1.4);
+    const travel = 1.4 * u ** 3 * (1 - u / 2) + Math.max(0, t - 13.2);
+    for (const { particle, row, offset } of carriers) {
+      const phase = (offset + travel * (0.255 + 0.009 * row)) % 1;
+      const x = (phase - 0.5) * (row ? 5.05 : 5.54);
+      const onset = 9.57 + offset * 0.88;
+      const rise = smoothstep(onset, onset + 1.86, t);
+      const appear = row ? smoothstep(0.42, 1, rise) : smoothstep(onset, onset + 0.42, t);
+      const size = appear * smoothstep(0, 0.065, Math.min(phase, 1 - phase));
+      particle.visible = size > 0.005;
+      particle.scale.setScalar(size);
+      // Back row emerges tangent to the top. Only the cut face shows the
+      // approach from below, so the silicon never slices a minus sign in half.
+      const y = row ? (portrait ? 0.18 : 0.155) * size : -0.138 - junction * 0.83 * (1 - rise);
+      particle.position.set(x, y, row ? 0 : front + 0.095);
+    }
+    arrows.forEach((updateArrow, i) => updateArrow(flow, travel * 0.67 - i / 3));
+
+    // Look down on the closed stack, descend to see through the two gaps,
+    // then follow the electrons toward the drain as the channel opens.
+    const follow = smoothstep(11.7, 15.6, t);
+    const turn = smoothstep(15.55, 18.7, t);
+    const yaw = (portrait ? lerp(-17, 12, p) : lerp(-24, 17, p)) + 3 * lifted;
+    const elevation = portrait ? 32 - 14 * lifted + 3 * follow : 24 - 15 * lifted + 3 * follow;
+    const scale = portrait ? 78 + 2 * lifted + 0.5 * (follow - turn) : 111 + 6 * lifted + 4 * (follow - turn);
+    const pan = (portrait ? 7 : 48) * (smoothstep(9, 11.7, t) - 2 * follow + turn);
+    orbit(yaw, elevation, scale, st.W / 2 + pan,
+      portrait ? 916 + 94 * lifted : 506 + 47 * lifted + 16 * (follow - turn));
+    for (const particle of electrons) particle.quaternion.copy(camera.quaternion);
+    const tracked = carriers[0].particle.position;
+    return { gateY: gate.position.y + gateHalf, oxideY: dielectric.position.y, bottom, front, tracked };
+  }
+  return { g, update };
+}
+
+const family = 'Arial, "Helvetica Neue", sans-serif';
+function label(text, x, y, size, width, face, edge, angle = 0, alpha = 1) {
+  if (alpha <= 0.001) return;
+  const ctx = st.ctx;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  const opts = { family, style: "italic", size, weight: 700, maxWidth: width,
+    baseline: "middle", align: "center", alpha, role: "concept" };
+  // Offset the colored sides in camera space, registering just the front face.
+  for (let i = size > 70 ? 8 : 5; i >= 1; i--) {
+    st.drawText(text, -i, i, { ...opts, color: edge, decorative: true, strokeColor: edge, strokeWidth: 2 });
+  }
+  st.drawText(text, 0, 0, { ...opts, color: face, strokeWidth: 1.1, strokeColor: "#161322" });
+  ctx.restore();
+}
+function explain(t, inside) {
+  const cue = captions.find(c => t < c.end) || captions.at(-1);
+  const { safe, isPortrait: tall } = st;
+  const opts = { family, weight: 500, color: "#d4d4dd", role: "caption" };
+  if (tall) {
+    const breaks = cue.portrait;
+    breaks.forEach((line, i) => st.drawText(line, st.W / 2, safe.top + 112 + (i - (breaks.length - 1) / 2) * 62,
+      { ...opts, size: 50, maxWidth: safe.w - 18, align: "center" }));
+  } else if (inside) {
+    st.drawText(cue.text, st.W / 2, safe.bottom - 23,
+      { ...opts, size: 44, align: "center", maxWidth: safe.w });
+  } else {
+    cue.lines.forEach((line, i) => st.drawText(line, safe.left + 22, 539 + i * 53,
+      { ...opts, size: 40, maxWidth: 427 }));
+  }
+}
+function loopLabels({ h, d, right, source, flow }) {
+  const tall = st.isPortrait;
+  const [sx, sy] = project(source, -0.52 * h, d);
+  const [bx, by] = project(right, 0, 0);
+  label("Current", sx - (tall ? 185 : 267), sy + (tall ? 34 : 55),
+    tall ? 61 : 84, tall ? 207 : 309, "#fff4ed", "#e00918", -0.55, smoothstep(0.045, 0.18, flow));
+  label("Voltage", tall ? bx + 38 : bx + 232, tall ? project(right, -h, 0)[1] + 97 : by - 22,
+    tall ? 53 : 59, tall ? 195 : 208, "#66ff62", "#067327", -0.58);
+}
+function sectionLabels(t, { gateY, oxideY, bottom, front, tracked }) {
+  const tall = st.isPortrait;
+  const size = tall ? 52 : 56;
+  const [gx, gy] = project(0, gateY + 0.23, -front);
+  label("Gate", gx, gy - (tall ? 71 : 65), size + 7, 225, "#e1f4ff", "#174df8");
+  for (const s of [-1, 1]) {
+    // Clear both the far edge of the pad at high elevation and the lead at low elevation.
+    const [x, lead] = project(s * (tall ? 4.61 : 4.32), 0.7, -0.19);
+    const pad = project(s * 3.9, 0.18, -front + 0.18)[1];
+    const center = clamp(x, st.safe.left + 93, st.safe.right - 93);
+    label(s < 0 ? "Source" : "Drain", center, Math.min(lead, pad) - 61,
+      tall ? 48 : size, tall ? 164 : 214, "#fff2be", "#a66500");
+  }
+  if (t < 15.7) {
+    const insulator = t < 9;
+    const alpha = insulator
+      ? smoothstep(6.65, 7.65, t) * (1 - smoothstep(8.68, 9, t))
+      : smoothstep(11.16, 11.82, t) * (1 - smoothstep(15.42, 15.7, t));
+    if (alpha <= 0.001) return;
+    const [tx, ty] = insulator ? project(0, oxideY, front + 0.02)
+      : project(tracked.x, tracked.y - (tall ? 0.285 : 0.243), tracked.z);
+    const [lx, base] = project(insulator ? 0 : tracked.x, -bottom, front);
+    const ly = base - (tall ? 87 : 68);
+    const ctx = st.ctx;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(lx, ly - 38);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(tx, ty, 5, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    label(insulator ? "Insulator" : "Electrons", lx, ly, size, 276,
+      insulator ? "#ffffff" : "#bcf8ff", "#174da1", 0, alpha);
+  } else {
+    const [x, y] = project(0, -bottom, front);
+    label("Current", x, y + (tall ? 110 : 55), size + 3, 290,
+      "#fff3ef", "#e00918", 0, smoothstep(15.7, 16.1, t));
+  }
+}
+
+const sharedMaterials = new Set([gold, cobalt, blue, red, green, silver, dark, white]);
+const sharedGeometry = new Set([unitBox, sphere, cylinder, arrowGeo, longArrowGeo]);
+let loop, detail;
+function layout() {
+  renderer.setSize(st.W, st.H, false);
+  if (loop) {
+    const disposable = new Set();
+    for (const model of [loop, detail]) {
+      scene.remove(model.g);
+      model.g.traverse(m => {
+        if (!m.isMesh) return;
+        if (!sharedGeometry.has(m.geometry)) disposable.add(m.geometry);
+        if (!sharedMaterials.has(m.material)) disposable.add(m.material);
+      });
+    }
+    for (const resource of disposable) resource.dispose();
+  }
+  loop = circuit(st.isPortrait);
+  detail = section(st.isPortrait);
+}
+layout();
+st.onResize(layout);
+st.start(t => {
+  const inside = t >= 5.5 && t < 18.5;
+  loop.g.visible = !inside;
+  detail.g.visible = inside;
+  const state = (inside ? detail : loop).update(t);
+  renderer.render(scene, camera);
+  st.ctx.drawImage(renderer.domElement, 0, 0);
+  if (inside) sectionLabels(t, state);
+  else loopLabels(state);
+  explain(t, inside);
+});
+</script>
+</body>
+</html>

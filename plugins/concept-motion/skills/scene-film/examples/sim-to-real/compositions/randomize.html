@@ -1,0 +1,27 @@
+<template>
+<style>
+@font-face { font-family: "Pretendard"; font-weight: 45 920; src: url("assets/fonts/PretendardVariable.woff2") format("woff2"); }
+#root { position: absolute; inset: 0; font-family: "Pretendard"; font-weight: 800; color: #ffffff; letter-spacing: -0.025em; word-break: keep-all; }
+.box { position: absolute; left: 110px; top: 84px; white-space: nowrap; }
+.term { font-size: 42px; font-weight: 800; line-height: 1.2; color: var(--box); letter-spacing: -0.01em; margin-bottom: 14px; }
+.line { font-size: 88px; line-height: 1.2; }
+.big { font-size: 112px; }
+.w { display: inline-block; }
+.a { color: var(--box); }
+</style>
+<div id="root" data-composition-id="randomize" data-width="1920" data-height="1080">
+<div id="r1" class="clip box" data-start="0.1" data-duration="6.5" data-track-index="1"><div id="r1-in"><div class="term">도메인 랜덤화(Domain Randomization)</div><div class="slot" data-layout-allow-overflow><div id="reel"><div>조명을</div><div>마찰을</div><div>무게를</div><div>위치를</div></div></div><div class="line">시도할 때마다 바꿉니다</div></div></div><style>.slot { height: 150px; overflow: hidden; } #reel > div { height: 150px; line-height: 150px; font-size: 128px; color: var(--box); }</style><div id="r2" class="clip box" data-start="6.65" data-duration="1.6" data-track-index="1"><div id="r2-in"><div class="line"><span class="w">조건이</span> <span class="w">달라져도</span></div><div class="line a"><span class="w">상자를</span> <span class="w">집습니다</span></div></div></div>
+</div>
+<script>
+(() => {
+const tl = gsap.timeline({ paused: true });
+const words = (sel, at) => tl.fromTo(sel + " .w", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out", stagger: 0.08 }, at);
+const wipe = (sel, at) => tl.fromTo(sel, { clipPath: "inset(-10% 100% -10% 0%)" }, { clipPath: "inset(-10% -4% -10% 0%)", duration: 0.45, ease: "power4.out" }, at);
+const out = (sel, at) => tl.fromTo(sel, { opacity: 1 }, { opacity: 0, duration: 0.18, ease: "power2.in", immediateRender: false }, at);
+wipe("#r1-in", 0.1);
+[2.15, 3.65, 5.15].forEach((at, i) => tl.fromTo("#reel", { y: -150 * i }, { y: -150 * (i + 1), duration: 0.22, ease: "power4.out", immediateRender: false }, at));
+out("#r1-in", 6.4); words("#r2", 6.7); out("#r2-in", 8.05);
+window.__timelines["randomize"] = tl;
+})();
+</script>
+</template>

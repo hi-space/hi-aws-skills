@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How a Refinery Tower Separates Crude Oil</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<script type="module">
+import * as T from "three";
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { TAU, createRng, lerp, smoothstep, smootherstep } from "/core/runtime/motion.js";
+import { PhysicalMaterials } from "/core/runtime/physical-world.js";
+
+const cues = [
+  [0,    "Separation", "How does one tower separate crude oil?", "How does one tower|separate crude oil?"],
+  [3.6,  "Hot feed", "Heated crude enters as a mix of liquid and vapor.", "Heated crude enters|as a mix of liquid and vapor."],
+  [7.6,  "Vapor", "Vapor bubbles through holes in each tray.", "Vapor bubbles|through holes in each tray."],
+  [11.6, "Cooling", "Higher up, the vapor cools and some condenses.", "Higher up, the vapor cools|and some condenses."],
+  [15.8, "Side draw", "A side pipe draws off some of the liquid.", "A side pipe draws off|some of the liquid."],
+  [19.9, "Fractions", "Lighter fractions collect higher in the tower.", "Lighter fractions collect|higher in the tower."]
+];
+const endOf = i => cues[i + 1]?.[0] ?? 24;
+const stage = new ExplainerStage({
+  id: "industrial-flow", title: document.title, duration: 24.0, fps: 30,
+  bg: "#030608",
+  chapters: cues.map(([start, title], i) => ({ start, end: endOf(i), title })),
+  captions: cues.map(([start, , text], i) => ({ start, end: endOf(i), text })),
+  events: [
+    { t: 0.12, sfx: "whoosh", gain: 0.24 },
+    { t: 3.6, sfx: "click", gain: 0.36 },
+    { t: 7.5, sfx: "riser", gain: 0.16 },
+    { t: 11.7, sfx: "data_tick", gain: 0.27 },
+    { t: 15.9, sfx: "click", gain: 0.32 },
+    { t: 19.8, sfx: "whoosh", gain: 0.21 },
+    { t: 21.1, sfx: "chime", gain: 0.25 }
+  ]
+});
+const noCaptions = new URLSearchParams(location.search).get("nocap") === "1";
+const { sin, cos, PI } = Math;
+const vec = (x, y, z) => new T.Vector3(x, y, z);
+const random = createRng(128);
+const gl = new T.WebGLRenderer({ antialias: true, alpha: true });
+gl.outputColorSpace = T.SRGBColorSpace;
+gl.toneMapping = T.ACESFilmicToneMapping;
+gl.toneMappingExposure = 1.04;
+gl.shadowMap.enabled = true;
+gl.shadowMap.type = T.PCFShadowMap;
+gl.autoClear = false;
+const scene = new T.Scene(), samples = new T.Scene(), background = new T.Scene();
+const camera = new T.PerspectiveCamera(31, 1, 0.12, 100);
+const inset = new T.OrthographicCamera(0, 1, 1, 0, 1, 4000);
+inset.position.z = 2000;
+function size(w, h) {
+  gl.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  inset.right = w;
+  inset.top = h;
+  inset.updateProjectionMatrix();
+}
+size(stage.W, stage.H);
+stage.onResize(size);
+
+function texture(w, h, paint) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  paint(c.getContext("2d"), w, h);
+  const tex = new T.CanvasTexture(c);
+  tex.colorSpace = T.SRGBColorSpace;
+  return tex;
+}
+function gradient(g, h, stops) {
+  const ramp = g.createLinearGradient(0, 0, 0, h);
+  for (const [at, color] of stops) ramp.addColorStop(at, color);
+  return ramp;
+}
+// Long white strip lights and black flags make the turned steel readable in reflection.
+const loft = texture(1024, 512, (g, w, h) => {
+  g.fillStyle = gradient(g, h, [[0,"#ffffff"],[.27,"#9faeb4"],[.43,"#101921"],
+    [.54,"#030407"],[.61,"#8fbbc7"],[.73,"#192024"],[1,"#32424e"]]);
+  g.fillRect(0, 0, w, h);
+  for (const x of [50, 283, 544, 839]) {
+    g.fillStyle = "#020713";
+    g.fillRect(x - 30, 68, 145, 296);
+    g.fillStyle = "#ffffff";
+    g.fillRect(x, 84, x===283 ? 86 : 40, 254);
+    g.fillRect(x + 53, 84, 8, 254);
+  }
+});
+loft.mapping = T.EquirectangularReflectionMapping;
+for (const space of [scene, samples, background]) {
+  space.environment = loft;
+  space.environmentIntensity = space === background ? .56 : 1.42;
+  space.add(new T.HemisphereLight(0xf3faff, 0x7098a6, .72));
+  const key = new T.DirectionalLight(0xfff3df, space === background ? 1 : 3.12);
+  key.position.set(-10, 13, 7);
+  space.add(key);
+  const rim = new T.DirectionalLight(0xd5f6ff, space===background ? 1.1 : 3.45);
+  rim.position.set(6, 6, -8);
+  space.add(rim);
+  if (space === scene) {
+    key.castShadow = true;
+    key.shadow.mapSize.set(1536, 1536);
+    key.shadow.radius = 4;
+    Object.assign(key.shadow.camera, { left:-11, right:11, top:11, bottom:-11, far:50 });
+    key.shadow.camera.updateProjectionMatrix();
+    key.shadow.normalBias = .018;
+    key.shadow.bias = -.00025;
+    key.shadow.autoUpdate = false;
+    key.shadow.needsUpdate = true;
+  }
+}
+const metal = (color, metalness = .8, roughness = .23, props = {}) =>
+  new T.MeshStandardMaterial({ color, metalness, roughness, ...props });
+const flat = (color, props = {}) => new T.MeshBasicMaterial({color, toneMapped:false, ...props});
+const steel = PhysicalMaterials.brushedMetal("#d4d9df", .87, .19);
+const chrome = metal(0xf4f5fa, .93, .13);
+const gun = metal(0x526372, .72, .31);
+const iron = metal(0x25303a, .65, .34);
+const brass = metal(0xf1a533, .68);
+const red = metal(0xc21b07, .3);
+const oxide = metal(0x872413);
+const yellow = metal(0xffbc0a, .37);
+function mesh(parent, geometry, material, x=0, y=0, z=0) {
+  const m = new T.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  m.castShadow = !material.transparent;
+  parent.add(m);
+  return m;
+}
+function box(parent, mat, x, y, z, w, h, d) {
+  return mesh(parent, new T.BoxGeometry(w,h,d), mat,x,y,z);
+}
+function drum(parent, mat, x,y,z, radius,height, n=64) {
+  return mesh(parent, new T.CylinderGeometry(radius,radius,height,n), mat,x,y,z);
+}
+function ring(parent, mat, x,y,z,r,tube,arc=TAU) {
+  const m = mesh(parent,new T.TorusGeometry(r,tube,10,96,arc),mat,x,y,z);
+  m.rotation.x = -PI/2;
+  return m;
+}
+function path(points, bend=.27) {
+  const p = points.map(a => vec(...a)), line = new T.CurvePath();
+  let last = p[0];
+  for (let i=1; i<p.length-1; i++) {
+    const r = Math.min(bend, p[i].distanceTo(p[i-1])*.46, p[i].distanceTo(p[i+1])*.46);
+    const towards = q => p[i].clone().addScaledVector(q.clone().sub(p[i]).normalize(), r);
+    const a = towards(p[i-1]), b = towards(p[i+1]);
+    line.add(new T.LineCurve3(last, a));
+    line.add(new T.QuadraticBezierCurve3(a, p[i], b));
+    last = b;
+  }
+  line.add(new T.LineCurve3(last, p.at(-1)));
+  return line;
+}
+function pipe(parent, mat, route, r, n=64) {
+  return mesh(parent,new T.TubeGeometry(route,n,r,24,false),mat);
+}
+function flange(x,y,z,r,axis="y") {
+  const joint = new T.Group();
+  joint.position.set(x,y,z);
+  if (axis==="x") joint.rotation.z = PI/2;
+  scene.add(joint);
+  drum(joint,iron,0,0,0,r*1.22,.16);
+  for (const sign of [-1,1]) drum(joint,steel,0,sign*.055,0,r*1.53,.082);
+  for (let i=0; i<8; i++) drum(joint,gun,r*1.29*sin(i*PI/4),0,r*1.29*cos(i*PI/4),.026,.25,6);
+}
+
+// A black horizon falls away behind the cyan model floor.
+const ground = texture(1024,1024,(g,w,h)=>{
+  const ramp = g.createRadialGradient(w/2,h*.61,0,w/2,h*.61,w*.42);
+  ramp.addColorStop(0,"#baf2f4");
+  ramp.addColorStop(.48,"#90dce6");
+  ramp.addColorStop(.63,"#5fbcc9");
+  ramp.addColorStop(.8,"#0c4e59");
+  ramp.addColorStop(1,"#030608");
+  g.fillStyle = ramp;
+  g.fillRect(0,0,w,h);
+  // Broad contact shadows stay attached to the feet even on a steep overhead shot.
+  for (const [x,z,r] of [[0,0,3.75],[-5.7,.16,2.05],[4.7,-2,1.6],[-3.27,.16,.8]]) {
+    const u = w*(.5+x/54), v = h*(.5+z/54);
+    const occlusion = g.createRadialGradient(u,v,0,u,v,w*r/54);
+    occlusion.addColorStop(0,"#020c14db");
+    occlusion.addColorStop(.5,"#08202b78");
+    occlusion.addColorStop(1,"#08202b00");
+    g.fillStyle = occlusion;
+    g.fillRect(0,0,w,h);
+  }
+});
+mesh(background,new T.PlaneGeometry(54,54),flat(0xffffff,{map:ground,fog:false})).rotation.x = -PI/2;
+const shade = mesh(scene,new T.PlaneGeometry(54,54),new T.ShadowMaterial({opacity:.56,color:0x0c1520}),0,.009,0);
+shade.rotation.x = -PI/2;
+shade.receiveShadow = true;
+
+// Small-scale process skids and pipe racks stay behind the section plane.
+const yard = new T.Group();
+background.add(yard);
+background.fog = new T.FogExp2(0x08121b,.024);
+for (const sign of [-1,1]) {
+  const x = sign<0 ? -9.1 : 12.2, z = sign<0 ? -8.6 : -13;
+  box(yard,gun,x,.12,z,7.4,.24,3.2);
+  for (let j=0; j<4; j++) {
+    const px = x-3+j*2;
+    for (const side of [-1,1]) box(yard,gun,px,1,z+side,.12,1.85,.12);
+    box(yard,gun,px,1.93,z,.14,.14,2.3);
+    const pz = z-.8+j*.46;
+    const h = 2.1+j*.09;
+    pipe(yard,[steel,gun,oxide,steel][j],path([[x-3.46,.2,pz],[x-3.46,h,pz],[x+3.46,h,pz],[x+3.46,.2,pz]]),.105);
+  }
+  for (let j=0; j<3; j++) {
+    const px = x+(j-1)*2.34, py = (2.1+random()*1.7)*(sign<0 ? 1 : .46);
+    drum(yard,gun,px,py/2,z-2.8,.68,py);
+    for (const k of [.1,.73,.99]) drum(yard,steel,px,py*k,z-2.8,.715,.11);
+    drum(yard,iron,px,py+.2,z-2.8,.18,.4);
+  }
+}
+yard.rotation.y = .22;
+// Shell and lined inner wall. Angles in CylinderGeometry start on +Z.
+const R = 1.46, cut = 1.18, sweep = TAU-2*cut;
+const decks = [2.60,3.72,4.84,5.96,7.08];
+const barrel = (r,h) => new T.CylinderGeometry(r,r,h,112,1,true,cut,sweep);
+const liner = texture(512,1024,(g,w,h)=>{
+  g.fillStyle = gradient(g,h,[[0,"#101920"],[.5,"#301609"],[1,"#100c0b"]]);
+  g.fillRect(0,0,w,h);
+  for (const [i,y] of decks.entries()) {
+    const level = (7.65-y)/6.9*h;
+    const glow = g.createLinearGradient(0,level-157,0,level+22);
+    glow.addColorStop(0,"#ff6e0000");
+    glow.addColorStop(.74,i<3?"#e3430096":"#ffab1aba");
+    glow.addColorStop(.9,"#69310d");
+    glow.addColorStop(1,"#100a08");
+    g.fillStyle = glow;
+    g.fillRect(0,level-157,w,179);
+  }
+  const falloff = g.createLinearGradient(0,0,w,0);
+  for (const [at,color] of [[0,"#060a0cda"],[.21,"#10080688"],[.46,"#361b0900"],
+    [.7,"#13080040"],[1,"#060a0cd9"]]) falloff.addColorStop(at,color);
+  g.fillStyle = falloff;
+  g.fillRect(0,0,w,h);
+});
+mesh(scene,barrel(R,6.9),steel,0,4.2);
+mesh(scene,barrel(R-.08,6.9),flat(0xffffff,{map:liner,side:T.BackSide}),0,4.2);
+for (const s of [-1,1]) {
+  const x = s*(R-.04)*sin(cut), z = (R-.04)*cos(cut);
+  box(scene,chrome,x,4.2,z,.092,6.9,.055).rotation.y = s*(cut-PI/2);
+  box(scene,brass,x,4.2,z+.031,.028,6.9,.024);
+}
+for (const y of [1.07,2.56,3.68,4.8,5.92,7.04,7.54]) {
+  for (const offset of [-.045,.045]) {
+    mesh(scene,barrel(R+.025,.049),offset>0?chrome:gun,0,y+offset);
+  }
+}
+box(scene,gun,0,.115,0,3.46,.21,3.46);
+box(scene,iron,0,.05,0,3.56,.085,3.56);
+for (const x of [-1.51,1.51]) for (const z of [-1.51,1.51]) {
+  drum(scene,chrome,x,.238,z,.105,.038,24);
+  drum(scene,gun,x,.28,z,.073,.083,6);
+}
+drum(scene,steel,0,.51,0,R,.6);
+drum(scene,iron,0,.33,0,R+.055,.075);
+for (const y of [.25,.8,7.65]) {
+  drum(scene,gun,0,y,0,R+.09,.15);
+  ring(scene,chrome,0,y+.065,0,R+.07,.037);
+  for (let i=0;i<32;i++) drum(scene,steel,1.5*sin(i*TAU/32),y+.075,1.5*cos(i*TAU/32),.036,.108,6);
+}
+const dome = mesh(scene,new T.SphereGeometry(R,88,36,0,TAU,0,PI/2),steel,0,7.7);
+dome.scale.y = .59;
+drum(scene,steel,0,8.52,0,.39,.27);
+ring(scene,gun,0,8.42,0,.42,.052);
+pipe(scene,steel,path([[0,8.51,0],[0,9.43,0],[-2.46,9.43,-.52],[-2.46,1.01,-.52],
+  [-2.46,1.01,-3.3],[-2.46,0,-3.3]],.39),.179,184);
+flange(0,8.75,0,.2);
+flange(-1.18,9.43,-.25,.18,"x");
+for (let i=0;i<6;i++) flange(-2.46,1.7+i*1.39,-.52,.18);
+
+// Rear service platform with a clear opening over the active trays.
+const arcStart = -.31, arcLength = PI+.53;
+const walkway = mesh(scene,new T.RingGeometry(1.44,2.01,80,1,arcStart,arcLength),
+  metal(0x505a66,.65,.34,{side:T.DoubleSide}),0,6.48);
+walkway.rotation.x = -PI/2;
+for (const dy of [0,.29,.58]) {
+  const rail = ring(scene,dy===.58 ? yellow : gun,0,6.48+dy,0,2,dy ? .021 : .055,arcLength);
+  rail.rotation.order = "YXZ";
+  rail.rotation.y = arcStart;
+}
+for (let i=0;i<=16;i++) {
+  const a = arcStart+arcLength*i/16;
+  drum(scene,gun,2*cos(a),6.77,-2*sin(a),.024,.59,10);
+  if (i%2===0) {
+    box(scene,gun,1.72*cos(a),6.407,-1.72*sin(a),.56,.092,.074).rotation.y = a;
+  }
+}
+for (const x of [-1.97,-1.58]) drum(scene,chrome,x,3.42,-.37,.031,6.75,12);
+for (let i=0;i<25;i++) box(scene,gun,-1.775,.28+i*.27,-.37,.42,.032,.038);
+
+const glass = metal(0xc9f5ff,.47,.115,{transparent:true,opacity:.21,depthWrite:false});
+const flowMaps = [];
+function flowing(route, r, base, streak) {
+  const map = texture(256,32,(g,w,h)=>{
+    g.fillStyle = base;
+    g.fillRect(0,0,w,h);
+    const pulse = g.createLinearGradient(0,0,w,0);
+    pulse.addColorStop(0,base);
+    pulse.addColorStop(.31,base);
+    pulse.addColorStop(.76,streak);
+    pulse.addColorStop(.79,"#ffeeb7");
+    pulse.addColorStop(.84,base);
+    g.fillStyle = pulse;
+    g.fillRect(0,0,w,h);
+  });
+  map.wrapS = T.RepeatWrapping;
+  map.repeat.x = route.getLength()/1.14;
+  flowMaps.push(map);
+  const fluid = metal(0xffffff,.19,.26,{map,emissiveMap:map,emissive:0xffffff,emissiveIntensity:.56});
+  const n = Math.ceil(route.getLength()*16);
+  pipe(scene,fluid,route,r*.8,n);
+  pipe(scene,glass,route,r,n);
+}
+// The feed passes through a compact furnace before the handwheel.
+box(scene,gun,-5.72,.11,.16,1.86,.21,1.86);
+box(scene,iron,-5.72,1.07,.16,1.33,1.74,1.32);
+box(scene,steel,-5.72,1.945,.16,1.45,.11,1.44);
+drum(scene,gun,-5.88,2.38,.04,.228,.8);
+for (const y of [2.06,2.74]) drum(scene,steel,-5.88,y,.04,.25,.07);
+for (const x of [-6.33,-5.11]) box(scene,gun,x,1.06,.84,.084,1.65,.14);
+box(scene,brass,-5.72,.96,.84,.91,.69,.06);
+box(scene,flat(0xff8423),-5.72,.96,.88,.84,.59,.036);
+for (let j=0;j<4;j++) box(scene,iron,-5.72,.76+j*.13,.919,.88,.049,.05);
+pipe(scene,steel,path([[-6.23,.55,.16],[-6.94,.55,.16],[-6.94,0,.16]],.18),.139);
+flowing(path([[-5.14,1.8,.16],[-.86,1.8,.16]]),.215,"#531b0a","#ff8a16");
+// After the inlet, liquid falls into the sump while vapor continues up the column.
+drum(scene,gun,-.89,1.8,.16,.218,.09).rotation.z = PI/2;
+const stream = new T.QuadraticBezierCurve3(vec(-.87,1.8,.16),vec(-.5,1.8,.16),vec(-.13,1.09,.16));
+pipe(scene,metal(0xa4440b,.32,.17,{emissive:0x852d04,emissiveIntensity:.39}),stream,.111,24);
+for (const x of [-4.49,-3.27,-1.64]) flange(x,1.8,.16,.22,"x");
+drum(scene,gun,-3.89,2,.16,.08,.57);
+ring(scene,red,-3.89,2.31,.16,.31,.049);
+for (const angle of [0,PI/3,2*PI/3]) box(scene,red,-3.89,2.31,.16,.65,.044,.04).rotation.y = angle;
+flange(-3.89,1.8,.16,.252,"x");
+box(scene,gun,-3.27,.8,.16,.13,1.56,.18);
+box(scene,gun,-3.27,.12,.16,.62,.19,.68);
+// A radiused takeoff with a floor return and supported drain, visible from above.
+flowing(path([[.97,6.045,.28],[2.64,6.045,.28],[2.64,.72,.28],
+  [4.7,.72,.28],[4.7,.72,-2],[4.7,.16,-2]],.32),.158,"#da6301","#ffca16");
+for (const x of [1.58,2.16]) flange(x,6.045,.28,.16,"x");
+for (const y of [1.7,3.38,5.07]) flange(2.64,y,.28,.16);
+flange(3.61,.72,.28,.16,"x");
+box(scene,gun,3.61,.3,.28,.124,.58,.15);
+box(scene,gun,3.61,.07,.28,.53,.13,.52);
+box(scene,gun,4.7,.09,-2,1,.16,1);
+drum(scene,steel,4.7,.24,-2,.32,.16);
+flange(4.7,.36,-2,.16);
+for (const [i,y] of [2.68,3.8,4.92].entries()) {
+  const z = -1.13-i*.48;
+  pipe(scene,steel,path([[1.25,y,-.26],[1.93,y,-.26],[1.93,y,z],[1.93,0,z]],.22),.117);
+  flange(1.57,y,-.26,.125,"x");
+  drum(scene,gun,1.93,.09,z,.203,.17);
+}
+
+// Punch a single, reusable brass plate. The same hole centers emit the vapor.
+const plateShape = new T.Shape(), holes = [];
+for (let i=0;i<96;i++) {
+  const a = i*TAU/96;
+  if (i) plateShape.lineTo(1.36*cos(a),1.36*sin(a));
+  else plateShape.moveTo(1.36,0);
+}
+plateShape.closePath();
+for (let i=-6;i<=6;i++) for (let j=-7;j<=7;j++) {
+  const x = i*.17, z = j*.17;
+  if (x*x+z*z>1.265**2) continue;
+  const hole = new T.Path();
+  hole.absarc(x,-z,.052,0,TAU,true);
+  plateShape.holes.push(hole);
+  if (Math.abs(i)<6) holes.push([x,z]);
+}
+const sievePlate = new T.ExtrudeGeometry(plateShape,{
+  steps:1, depth:.044, bevelEnabled:false, curveSegments:6
+});
+sievePlate.rotateX(-PI/2);
+const deckMat = [metal(0xc09763,.72,.36),metal(0x6c401e,.64,.3)];
+const oils = [0x8b2509,0xbf3f04,0xea6204,0xff9707,0xffc329];
+const drops = [], condensate = [];
+for (const [i,y] of decks.entries()) {
+  mesh(scene,sievePlate,deckMat,0,y-.044);
+  ring(scene,gun,0,y-.05,0,1.328,.047);
+  ring(scene,chrome,0,y,0,1.345,.035);
+  const oil = metal(oils[i],.21,.17,{emissive:oils[i],emissiveIntensity:.33,opacity:.46,
+    transparent:true,depthWrite:false});
+  drum(scene,oil,0,y+.061,0,1.344,.107,96).renderOrder = 1;
+  ring(scene,metal(oils[i],.38,.22,{emissive:oils[i],emissiveIntensity:.45}),0,y+.105,0,1.338,.024);
+  const s = i%2 ? 1 : -1;
+  box(scene,gun,1.095*s,y-.39,0,.038,1.06,1.06);
+  box(scene,chrome,1.095*s,y+.14,0,.056,.026,1.08);
+  for (let j=0;j<15;j++) drops.push([s*(1.14+random()*.085),y,random()*.86-.43,random()]);
+  // Droplets gather on the underside of the two cooler plates before detaching.
+  if (i>=3) for (let j=-4;j<=4;j++) {
+    condensate.push([j*.17+.078,y,.78+random()*.17,random()]);
+  }
+}
+drum(scene,metal(0x2b1005,.29,.31),0,1.02,0,1.37,.29);
+ring(scene,brass,0,1.166,0,1.335,.026);
+const ripples = [0,1].map(()=>ring(scene,metal(0xf09b40,.43,.16,{
+  transparent:true,depthWrite:false
+}),-.17,1.17,.16,1,.031));
+
+const bubbles = Array.from({length:390},()=>{
+  const [x,z] = holes[Math.floor(random()*holes.length)];
+  return [x,z,random(),.55+random()*.46,.015+random()**2*.042];
+});
+function particles(n,material) {
+  const m = new T.InstancedMesh(new T.SphereGeometry(1,14,10),material,n);
+  m.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  m.frustumCulled = false;
+  scene.add(m);
+  return m;
+}
+const vapor = particles(bubbles.length,metal(0xffedc3,.58,.11,{
+  transparent:true,opacity:.78,depthWrite:false,emissive:0xffba51,emissiveIntensity:.32
+}));
+vapor.renderOrder = 2;
+const rain = particles(drops.length+condensate.length,metal(0xf59b12,.46,.12,{
+  emissive:0xff7500,emissiveIntensity:.4
+}));
+const stamp = new T.Object3D();
+function instance(m,i,x,y,z,r,h) {
+  stamp.position.set(x,y,z);
+  stamp.scale.set(r,h,r);
+  stamp.updateMatrix();
+  m.setMatrixAt(i,stamp.matrix);
+}
+function circulate(t) {
+  flowMaps.forEach((map,i) => map.offset.x = -t*(i ? 1.22 : .96));
+  ripples.forEach((wave,i)=>{
+    const u = (t*1.36+i*.5)%1;
+    wave.scale.setScalar(.12+.44*u);
+    wave.material.opacity = .72*(1-u);
+  });
+  bubbles.forEach(([x,z,phase,speed,r],i)=>{
+    const u = (phase+t*speed/6)%1, y = 1.61+u*5.96;
+    const wave = sin(PI*(y-decks[0])/1.12);
+    const q = r*Math.min(1,u*18,(1-u)*18)*(.49+.71*wave**2);
+    const drift = wave*wave;
+    instance(vapor,i,x+.068*drift*sin(4*t+i),y,z+.05*drift*cos(t*3+i),q,q*(1.08+.16*wave));
+  });
+  drops.forEach(([x,y,z,p],i)=>{
+    const u = (p+t*1.19)%1;
+    instance(rain,i,x,y-.04-.95*u*u,z,.021,.047+.092*u);
+  });
+  condensate.forEach(([x,y,z,p],i)=>{
+    const u = (p+t*.63)%1, fall = Math.max(0,(u-.64)/.36);
+    const r = .044*Math.min(1,u*1.8,(1-u)*19);
+    instance(rain,drops.length+i,x,y-.044-r-.915*fall**2,z,r,r*(1.1+.83*sin(PI*fall)));
+  });
+  rain.instanceMatrix.needsUpdate = vapor.instanceMatrix.needsUpdate = true;
+}
+
+// The sample glasses have their own orthographic pass, like oversized laboratory inserts.
+// Displace only the free surface. The meniscus stays fixed to the glass wall.
+const faces = [];
+function beaker(light) {
+  const cup = new T.Group();
+  samples.add(cup);
+  const side = new T.CylinderGeometry(1,1,2.09,112,1,true);
+  const wall = metal(0xd9f1f9,.68,.08,{transparent:true,depthWrite:false,opacity:.155,side:T.DoubleSide});
+  mesh(cup,side,wall).renderOrder = 3;
+  for (const y of [-1.045,-.975,1.045]) ring(cup,chrome,0,y,0,.988,y<0 ? .031 : .018);
+  drum(cup,glass,0,-1.01,0,.981,.08);
+  const tint = texture(512,256,(g,w,h)=>{
+    const c = light ? ["#ffdc36","#ff9511","#d54a00","#ffb521"] : ["#2a201e","#06060a","#090607","#39200d"];
+    g.fillStyle = gradient(g,h,[[0,c[0]],[.16,c[1]],[.84,c[2]],[1,c[3]]]);
+    g.fillRect(0,0,w,h);
+    for (let i=0;i<115;i++) {
+      g.beginPath();
+      g.arc(random()*w,random()*h,random()**3*3.2+.4,0,TAU);
+      g.fillStyle = "rgba(255,251,201,.34)";
+      g.fill();
+    }
+  });
+  const body = metal(0xffffff,.25,.16,{map:tint,emissiveMap:tint,emissive:0xffffff,emissiveIntensity:light ? .58 : .28});
+  mesh(cup,new T.CylinderGeometry(.964,.964,1.42,112,1,true),body,0,-.25);
+  const surface = new T.RingGeometry(.0001,.966,144,52);
+  surface.rotateX(-PI/2);
+  const liquid = metal(light ? 0xffae17 : 0x23212a,light ? .66 : .72,.074,{
+    emissive:light?0xf65400:0x080407,emissiveIntensity:.21,side:T.DoubleSide
+  });
+  mesh(cup,surface,liquid,0,.46);
+  faces.push(surface);
+  ring(cup,liquid,0,.46,0,.953,.023);
+  const glint = flat(0xffffff,{transparent:true,opacity:.44,depthWrite:false});
+  for (const a of [-1.24,-.94,.9,1.21]) {
+    const w = a===-.94 ? .062 : .016;
+    mesh(cup,new T.CylinderGeometry(1.004,1.004,1.9,6,1,true,a,w),glint).renderOrder = 4;
+  }
+  for (let i=0;i<7;i++) {
+    mesh(cup,new T.CylinderGeometry(1.002,1.002,.015,10,1,true,.44,i%3 ? .10 : .2),glint,0,-.68+.18*i).renderOrder=4;
+  }
+  return cup;
+}
+const crude = beaker(false), product = beaker(true);
+function ripple(t) {
+  faces.forEach((geo,i)=>{
+    const p = geo.attributes.position;
+    for (let k=0;k<p.count;k++) {
+      const x=p.getX(k), z=p.getZ(k), u=t*(i ? 1.95 : 1.44)+i*4;
+      const d = Math.hypot(x-.21,z+.15);
+      const edge = 1-smoothstep(.64,.966,Math.hypot(x,z));
+      p.setY(k,edge*(.054*sin(14*d-2*u)+.042*cos(9*x+4*z+u)+.023*sin(20*z-3*x-u)
+        +.013*cos(21*x-15*z-2*u)));
+    }
+    p.needsUpdate = true;
+    geo.computeVertexNormals();
+  });
+}
+
+// Seconds, orbit and pitch, then a separate [target X, target Y, range] per format.
+// A high three-quarter inspection descends to the valve, skims the plates and
+// rounds the outlet. Backing away in portrait keeps the tap inside the cut.
+const track = [
+  [ 0,   .39, .69,  -.28,4.18,23.6,  -.60,3.53,40.4],
+  [ 2.8, .18, .54,  -.42,4.10,23.3,  -.76,2.85,41.7],
+  [ 4.5,-.25, .19, -1.80,2.03,11.2, -1.48,2.54,21.6],
+  [ 6.8,-.14, .235,-1.23,2.28, 9.1, -1.42,2.63,20.7],
+  [ 8.5,-.08, .43,  -.43,3.44, 7.5,  -.13,3.55,13.2],
+  [10.9, .15, .31,  -.25,4.04, 6.8,  -.04,4.16,12.1],
+  [12.7, .12, .12,  -.39,5.52, 8.3,  -.18,5.39,13.3],
+  [15.1,-.06, .23,  -.37,5.96, 8.7,  -.13,5.86,14.0],
+  [16.8, .17, .36,  1.25,5.72, 8.1,  1.02,5.96,14.7],
+  [19.1, .36, .26,  1.84,5.32, 9.8,  1.35,5.18,16.2],
+  [21.1, .09, .48,  -.50,4.12,23.65, -.76,2.71,41.7],
+  [24,   .39, .69,  -.28,4.18,23.6,  -.60,3.53,40.4]
+];
+// Monotone cubic tangents carry velocity through each beat without overshoot.
+const tangents = track.map((row,i)=>row.map((v,j)=>{
+  if (!i || i===track.length-1) return 0;
+  const prev = track[i-1], next = track[i+1];
+  const a = (v-prev[j])/(row[0]-prev[0]), b = (next[j]-v)/(next[0]-row[0]);
+  return a*b>0 ? 2*a*b/(a+b) : 0;
+}));
+function aim(t,portrait) {
+  const i = Math.min(track.length-2, track.findLastIndex(row=>row[0]<=t));
+  const a = track[i], b = track[i+1], dt = b[0]-a[0], u = (t-a[0])/dt;
+  function at(j) {
+    return lerp(a[j],b[j],u*u*(3-2*u)) +
+      dt*u*(1-u)*((1-u)*tangents[i][j]-u*tangents[i+1][j]);
+  }
+  const start = portrait ? 6 : 3;
+  const x = at(start), y = at(start+1), d = at(start+2), az = at(1), el = at(2);
+  camera.position.set(x+d*sin(az)*cos(el), y+d*sin(el), d*cos(az)*cos(el));
+  camera.lookAt(x,y,0);
+  camera.updateMatrixWorld();
+}
+function project(x,y,z) {
+  const v = vec(x,y,z).project(camera);
+  return [(1+v.x)*stage.W/2,(1-v.y)*stage.H/2];
+}
+function inserts(t,st,amount) {
+  const {isPortrait:p, safe:s, H} = st;
+  const input = p ? [s.left+127,1372,125] : [s.left+201,673,145];
+  const output = p ? [s.right-142,408,129] : [s.right-230,401,174];
+  const positions = [];
+  for (const [cup, [x,y,r], side] of [[crude,input,-1],[product,output,1]]) {
+    const shift = side*(1-amount)*r*.27;
+    const radius = r*lerp(.85,1,amount);
+    cup.position.set(x+shift,H-y,0);
+    cup.scale.setScalar(radius);
+    cup.rotation.set(.78+.046*cos(t*PI/4),side*.12,side*-.143,"ZXY");
+    positions.push([x+shift,y,radius]);
+  }
+  ripple(t);
+  gl.clear();
+  gl.render(samples,inset);
+  st.ctx.save();
+  st.ctx.globalAlpha = amount;
+  st.ctx.drawImage(gl.domElement,0,0);
+  st.ctx.restore();
+  return positions;
+}
+const family = 'Arial, Helvetica, sans-serif';
+function label(str,x,y,size,maxWidth,color="#fff126",role="label",italic=true) {
+  stage.drawText(str,x,y,{family,size,maxWidth,weight:900,align:"center",baseline:"middle",
+    style:italic?"italic":"normal",color,role,strokeWidth:size*.064,strokeColor:"#0a1116",
+    shadowBlur:9,shadowColor:"rgba(0,0,0,.78)"});
+}
+// Offset each side of the shaft along the curve normal so its head stays
+// tangent to the stream, even on the short, steep portrait paths.
+function arrow(g,from,to,[cx,cy],width) {
+  const [x,y] = from, [X,Y] = to;
+  const angle = Math.atan2(Y-cy,X-cx);
+  const length = Math.min(4.6*width,.25*Math.hypot(X-x,Y-y));
+  const bx = X-cos(angle)*length*.76, by = Y-sin(angle)*length*.76;
+  function edge(t,side) {
+    const u = 1-t;
+    const dir = Math.atan2((cy-y)*u+(by-cy)*t,(cx-x)*u+(bx-cx)*t);
+    const half = side*width*(.045+.53*sin(t*PI*.68));
+    g.lineTo(x*u*u+2*cx*t*u+bx*t*t-half*sin(dir),
+      y*u*u+2*cy*t*u+by*t*t+half*cos(dir));
+  }
+  g.save();
+  g.shadowColor = "#09131ad9";
+  g.shadowBlur = 8;
+  g.shadowOffsetY = 4;
+  g.fillStyle = "#fff";
+  g.beginPath();
+  g.moveTo(x,y);
+  for (let i=1;i<=36;i++) edge(i/36,-1);
+  for (const s of [-1,1]) {
+    if (s===1) g.lineTo(X,Y);
+    g.lineTo(X-length*cos(angle)-s*width*1.48*sin(angle),
+      Y-length*sin(angle)+s*width*1.48*cos(angle));
+  }
+  for (let i=36;i>=0;i--) edge(i/36,1);
+  g.closePath();
+  g.fill();
+  g.restore();
+}
+function overview(st,amount,positions) {
+  const {ctx:g,isPortrait:p} = st;
+  const [[x,y,r],[X,Y,R]] = positions;
+  const alpha = smoothstep(.46,1,amount);
+  if (!alpha) return;
+  g.save();
+  g.globalAlpha = alpha;
+  const source = [x+r*.42,y-.38*r], inlet = project(p?-1.88:-2.02,1.9,.35);
+  const outlet = project(p?1.2:.78,6.1,.72), target = [X-.1*R,Y-.28*R];
+  const feedArc = p ? [inlet[0]-51,source[1]-40]
+    : [(source[0]+inlet[0])/2,source[1]-256];
+  const drawArc = p ? [target[0]+78,(outlet[1]+target[1])/2]
+    : [(outlet[0]+target[0])/2,target[1]-167];
+  arrow(g,source,inlet,feedArc,p?12:15);
+  arrow(g,outlet,target,drawArc,p?13:16);
+  label("INPUT",p?x+256:x+145,p?1415:y-1.72*r,p?54:62,p?228:362);
+  label("OUTPUT",p?X-285:X-241,p?296:129,p?54:62,p?250:360);
+  g.restore();
+}
+const details = [
+  null,
+  ["HOT FEED","e.g. 360 °C, 3 bar(g)",[-2.81,1.8,.355]],
+  ["VAPOR","Sieve tray",[0,3.84,.85]],
+  ["CONDENSATION","Cooler trays",[.085,6.075,.75]],
+  ["SIDE DRAW","Liquid fraction",[2.36,6.045,.415]]
+];
+function detail(st,t,index) {
+  const {ctx:g,isPortrait:p,safe:s,W} = st;
+  const [title,note,point] = details[index];
+  const [tx,ty] = project(...point);
+  const alpha = Math.min(smoothstep(cues[index][0],cues[index][0]+.45,t),
+    1-smoothstep(endOf(index)-.36,endOf(index),t),
+    smoothstep(s.top+215,s.top+276,ty), 1-smoothstep(s.bottom-220,s.bottom-160,ty),
+    smoothstep(s.left,s.left+54,tx),1-smoothstep(s.right-54,s.right,tx));
+  if (!alpha) return;
+  const right = index===4;
+  const x = p ? W/2 : right ? s.right-274 : s.left+274;
+  const y = s.top+(p?56:69);
+  g.save();
+  g.globalAlpha = alpha;
+  // Keep the metal speculars outside the text area intact.
+  g.save();
+  g.translate(x,y+19);
+  g.scale(p?790:490,p?342:260);
+  const fade = g.createRadialGradient(0,0,.12,0,0,1);
+  fade.addColorStop(0,"#02070bd9");
+  fade.addColorStop(.47,"#02080c99");
+  fade.addColorStop(1,"#02090e00");
+  g.fillStyle = fade;
+  g.fillRect(-1,-1,2,2);
+  g.restore();
+  label(title,x,y,p?70:62,p?s.w-40:534);
+  label(note,x,y+74,p?46:40,p?s.w-50:484,"#ffffff","annotation",false);
+  const ax = p ? (right ? s.right-24 : s.left+24) : x;
+  const ay = y+119;
+  const rise = index===1 ? (p?206:198) : Math.min(105,Math.abs(tx-ax)*.22);
+  const joinY = Math.max(ay+24,ty-rise);
+  g.shadowBlur = 6;
+  g.shadowColor = "#031015";
+  g.beginPath();
+  g.moveTo(p ? x+(right?1:-1)*50 : x,ay);
+  g.lineTo(ax,ay);
+  g.lineTo(ax,joinY);
+  if (index===1 && !p) g.lineTo(tx-130,joinY);
+  g.lineTo(tx,ty);
+  g.lineWidth = 3;
+  g.strokeStyle = "#ffffff";
+  g.stroke();
+  g.beginPath();
+  g.arc(tx,ty,10,0,TAU);
+  g.fillStyle = "#ffed1d";
+  g.fill();
+  g.stroke();
+  g.shadowBlur = 0;
+  g.strokeStyle = "rgba(255,244,124,.63)";
+  g.lineWidth = 2;
+  g.beginPath();
+  g.arc(tx,ty,17+2*sin(t*5),0,TAU);
+  g.stroke();
+  g.restore();
+}
+function caption(st,t,index) {
+  if (noCaptions) return;
+  const {ctx:g,W,H,safe:s,isPortrait:p} = st;
+  const lines = p ? cues[index][3].split("|") : [cues[index][2]];
+  const base = s.bottom-39;
+  const top = base-(p?171:99);
+  g.save();
+  const shade = g.createLinearGradient(0,top,0,H);
+  shade.addColorStop(0,"rgba(2,7,10,0)");
+  shade.addColorStop(p ? .23 : .41,"rgba(2,7,10,.69)");
+  shade.addColorStop(1,"rgba(2,7,10,.93)");
+  g.fillStyle = shade;
+  g.fillRect(0,top,W,H-top);
+  g.globalAlpha = Math.min(index?smoothstep(cues[index][0],cues[index][0]+.14,t):1,
+    index===5?1:1-smoothstep(endOf(index)-.13,endOf(index),t));
+  lines.forEach((str,i)=>label(str,W/2,base-65*(lines.length-1-i),p?49:44,s.w-46,"#ffffff","caption",false));
+  g.restore();
+}
+
+stage.start((t,st)=>{
+  aim(t,st.isPortrait);
+  circulate(t);
+  // Focus on the tower. Only the distant pipe rack and floor are out of focus.
+  gl.setClearColor(0x030608,1);
+  gl.clear();
+  gl.render(background,camera);
+  st.ctx.save();
+  st.ctx.fillStyle = "#030608";
+  st.ctx.fillRect(0,0,st.W,st.H);
+  st.ctx.filter = "blur(4px)";
+  st.ctx.drawImage(gl.domElement,0,0);
+  st.ctx.restore();
+  gl.setClearColor(0,0);
+  gl.clear();
+  gl.render(scene,camera);
+  st.ctx.drawImage(gl.domElement,0,0);
+  const amount = 1-smootherstep(2.88,3.52,t)+smootherstep(20.18,21.04,t);
+  const positions = amount>.001 ? inserts(t,st,amount) : null;
+  const index = cues.findLastIndex(([start])=>t>=start);
+  if (positions) overview(st,amount,positions);
+  if (index>0 && index<5) detail(st,t,index);
+  caption(st,t,index);
+});
+</script>
+</body>
+</html>
