@@ -54,7 +54,7 @@ ln -s "$PWD/hi-aws-skills/plugins/svg-figure/skills/svg-figure" ~/.claude/skills
 
 ## 다른 스킬과의 구분
 
-공식 AWS 아이콘이 들어간 아키텍처 다이어그램은 `aws-diagram-design`, draw.io에서 편집할 파일은 `aws-drawio-diagram`을 씁니다. `svg-figure`는 아이콘 없이 도형과 라벨로 개념·구조·실물을 설명하는 그림에 씁니다.
+공식 AWS 아이콘이 들어간 아키텍처 다이어그램은 `aws-diagram-design`, 움직이는 그림(gif·mp4·svg)은 `motion-diagram`, draw.io에서 편집할 파일은 `aws-drawio-diagram`을 씁니다. `svg-figure`는 아이콘 없이 도형과 라벨로 개념·구조·실물을 설명하는 그림에 씁니다.
 
 ## 테스트
 

@@ -1,6 +1,6 @@
 ---
 name: recording-demo-videos
-description: Use when the user wants a demo, LinkedIn or product video of a web UI (dashboard, live simulation, replay page) with zoom-ins on panels, a title card, burned-in captions, or a highlight reel cut from longer takes; also a one-take working demo of a deployed app for a customer proposal; also when captioning a screen recording (.mov) they made themselves. Headless Linux with Playwright and ffmpeg. Korean triggers: 데모 영상, 시연 영상, 워킹 데모, 제안용 데모 영상, 원테이크, 링크드인 영상, 영상 녹화, 화면 녹화 편집, 자막 넣어줘, 하이라이트 릴, 릴 만들어줘.
+description: Use when the user wants a video of a real web UI - a product demo, a LinkedIn clip of an app, a one-take working demo for a proposal, a highlight reel - or captions on a screen recording (.mov) they made. Playwright and ffmpeg on headless Linux. Not for a drawn animation that explains a concept, also when it is meant for LinkedIn (concept-film). Korean triggers - 데모 영상, 시연 영상, 워킹 데모, 제안용 데모 영상, 원테이크, 앱 링크드인 영상, 화면 녹화 편집, 자막 넣어줘, 하이라이트 릴.
 ---
 
 # Recording Demo Videos

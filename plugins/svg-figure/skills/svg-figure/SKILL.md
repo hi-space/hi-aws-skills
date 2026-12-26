@@ -1,6 +1,6 @@
 ---
 name: svg-figure
-description: Use when the user wants an explanatory figure drawn by hand as SVG and delivered as .svg and .png files (or pasted inline into an HTML page) - a structure or flow sketch, before/after or option comparison, a physical object with its parts or sensor coverage, a motion path, a step-by-step scene - in a flat editorial style where colour means state (decided, new, risk, proposal) and the same drawing reads in light and dark. Not for AWS architecture diagrams with official service icons (aws-diagram-design) or editable draw.io files (aws-drawio-diagram). Korean triggers - 그림 그려줘, SVG로 그려줘, 설명 그림, 개념도, 도해, 구조도, 전후 비교 그림, 센서 배치도, 동작 그림, 페이지에 넣을 그림, 회의록 그림 스타일.
+description: Use when the user wants an explanatory figure drawn by hand as SVG and delivered as .svg and .png files (or pasted inline into an HTML page) - a structure or flow sketch, before/after or option comparison, a physical object with its parts or sensor coverage, a motion path, a step-by-step scene - in a flat editorial style where colour means state (decided, new, risk, proposal) and the same drawing reads in light and dark. Not for AWS architecture diagrams with official service icons (aws-diagram-design), editable draw.io files (aws-drawio-diagram) or anything that moves (motion-diagram). Korean triggers - 그림 그려줘, SVG로 그려줘, 설명 그림, 개념도, 도해, 구조도, 전후 비교 그림, 센서 배치도, 동작 경로 그림, 페이지에 넣을 그림, 회의록 그림 스타일.
 ---
 
 # SVG Figure
