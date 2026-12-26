@@ -83,6 +83,30 @@ Give the scene 30 px of empty room on both sides, so that the message can come i
 
 For stages that each need a look inside and follow each other. Leave `canvas` out and list the cards in zones; the generator places them, draws lines between neighbours and keeps labels free. Example: `examples/rag-answer/diagram.py`. When the cards would show the same thing seven times, or when most of the meaning lies between them, one of the other forms says more.
 
+## AWS architecture
+
+For a request that goes through AWS services. The icon says which service it is and stands still; what the service does is drawn below it in shapes of our own, or left to the lines when the path itself is the point.
+
+```python
+ICON = (125, 48, 84)                                        # the same place and size in every scene, so all icons stand in one row
+
+@scene(seconds=5, still=3.6, backdrop=None, returns="fades", size=(250, 240))
+def reads_the_event(c):
+    return p.aws_icon("AWS Lambda", *ICON) + ..., ...        # the icon belongs to what stays, not to what fades
+
+ground = [("bucket", lambda g: p.aws_group("AWS Cloud", 262, 112, 988, 416))]
+dict(id="api", name="요청 수신", term="Amazon API Gateway", shape="open", at=(420, 270), width=140, scene=scenes.aws_service("API Gateway"))      # only the icon
+dict(source="bucket", target="function", label="이벤트(JSON)", leave=(468, 218), enter=(712, 218))                                                # from icon to icon
+```
+
+- Names: the official file name (`Res_Amazon-EC2_Instance_48`), the same without its ends (`AWS Lambda`, `Lambda`), or a short name in daily use (`S3`, `SQS`, `ALB`). The name on screen is the current name of the service, in `term`.
+- A service (`Arch_...`) is a coloured square and stands on any page. A resource (`Res_...`) is a drawing without a ground: an instance, a bucket, a user. Many are dark, so take a light page; `check` warns when one can hardly be seen.
+- Groups are `AWS Cloud`, `AWS account`, `Region`, `Availability Zone`, `VPC`, `Private subnet`, `Public subnet`, `Security group`, `Auto Scaling group` and `Corporate data center`. The outer frame goes first in the list.
+- 48 to 96 px suit a part of its own; 16 px is the least. One icon for each part.
+- Colours of icons and frames never follow the page. The colours of parts and lines are yours: keep one meaning for each.
+
+Tell the path once, then what matters about it: a retry, a second reader, a failure. Example: `examples/s3-upload-event/diagram.py`.
+
 ## Shapes of your own
 
 | The mechanism has | Draw it as |

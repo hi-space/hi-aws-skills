@@ -17,6 +17,7 @@ A scene is a function of time that returns SVG text for a stage, 320 wide and 16
 | `agent_loop(rounds=3, names=)` | reason, act, observe, and again, until every item of the goal is done |
 | `scale_servers()` | the load passes the line, a server joins, the load is shared |
 | `context_window()` | a model reads what fits in its window; the oldest part falls out |
+| `aws_service(name)` | one AWS service: its official icon, and a line drawn round it while it is told. Square, for an open picture on a canvas |
 
 `python3 $T parts` prints the arguments of each. `stroke=` and `mark=` change their colours; `.but(seconds=, still=, backdrop=)` returns the same scene with a change.
 
@@ -27,6 +28,7 @@ Ready scenes are 320 by 160 and suit cards, and open pictures on a canvas. They 
 - `examples/rag-or-guess/diagram.py`: the same sheet and the same model drawn on both sides, with one difference.
 - `examples/robot-sim-to-real/diagram.py`: robots at work in a painted place; the second time the floor is wet.
 - `examples/tool-exchange/diagram.py`: messages that come in along their line.
+- `examples/s3-upload-event/diagram.py`: official AWS icons above, the work of each service below.
 
 ## Writing one
 
@@ -63,6 +65,7 @@ Decide in this order: what goes in, what happens to it, what comes out, and what
 | Robots and places | `robot walk stand reach limb arm grid_floor floor slope fence conveyor carton shelf` |
 | Seeing and learning | `eye beam network warning pill tick cross clipboard` |
 | Text and meaning | `page snippet words bubble typing chart_field token ring verdict` |
+| AWS | `aws_icon aws_group` |
 | Systems | `server chip tool cylinder packet draw_line loop_arrow person` |
 
 `walk(distance)` gives feet, hands and body height for a walked distance, and `robot(...)` solves knees and elbows, so steps never slide: move `x` and `distance` together.

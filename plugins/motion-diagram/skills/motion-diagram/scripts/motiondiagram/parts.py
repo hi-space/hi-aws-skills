@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from xml.sax.saxutils import escape
 
-from . import glyphs
+from . import aws, glyphs
 from .colors import INK, NAMES, SUB, color, mix
 
 W, H = 320, 160
@@ -518,6 +518,21 @@ def loop_arrow(x, y, r, start=-60.0, sweep=300.0, stroke=ROSE, w=3):
     head = path("M0 -5.5L9 0L0 5.5Z", fill=stroke)
     return group(path(f"M{n(x0)} {n(y0)}A{n(r)} {n(r)} 0 {int(sweep > 180)} 1 {n(x1)} {n(y1)}", stroke, w)
                  + group(head, x1, y1, turn=math.degrees(b) + 90), x, y)
+
+
+# --- AWS ---------------------------------------------------------------------
+def aws_icon(name, x, y, size=64):
+    """[x, y: centre] The official AWS icon of this name, such as "AWS Lambda" or "Res_Amazon-EC2_Instance_48"; it takes no colour and must not be turned, stretched or cut off."""
+    return aws.drawn(name, x, y, size)
+
+
+def aws_group(kind, x, y, w, h, label=None):
+    """[x, y: top left] The official frame of a place in AWS with its badge, for a ground: "Region", "VPC", "Private subnet" ... `label` replaces the name on it."""
+    if kind not in aws.GROUPS:
+        raise aws.UnknownIcon(f"there is no AWS group called {kind!r}; the groups are {', '.join(aws.GROUPS)}")
+    tint, dashed, badge = aws.GROUPS[kind]
+    frame = rect(x, y, w, h, stroke=aws.fixed(tint), sw=1.4, stroke_dasharray="6 4" if dashed else None)
+    return frame + (aws.drawn(badge, x + 14, y + 14, 28) if badge else "") + text(x + (36 if badge else 10), y + 20, label or kind, 15, INK, 600, "start")
 
 
 def backdrop(tint):

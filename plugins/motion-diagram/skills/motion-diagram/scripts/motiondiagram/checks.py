@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from itertools import combinations, product
 from statistics import median
 
-from . import glyphs, raster, wording
+from . import aws, glyphs, raster, wording
 from .card import EDGE, LINE_SIZE, NAME_SIZE, TERM_SIZE, TEXT_X, face, own_backdrop, picture, piece
-from .colors import rgb
+from .colors import CANVAS, contrast, rgb
 from .film import CAPTION_SIZE, HOLD, LIGHT, READING, Film, Ground
 from .layout import CARD_W, MARGIN, SUBTITLE_SIZE, TITLE_SIZE, Box, Layout, arrange, crosses_box, length, segments, spot
 from .parts import group, rect
@@ -59,6 +59,7 @@ def findings(diagram: Diagram, motion: bool = True) -> list[Finding]:
     found += _unnamed(diagram) + _story(diagram, layout)
     for card in diagram.cards.values():
         found += _scene(diagram, card)
+    found += _marks(diagram, layout)
     if motion:
         for card in diagram.cards.values():
             for nth in _rounds(card):
@@ -391,11 +392,11 @@ def _scene(diagram: Diagram, card: Card) -> list[Finding]:
     return found
 
 
-def placed_texts(svg: str) -> list[tuple[str, Box, float]]:
-    """(words, box, opacity) of every text in the picture, with the moves of the groups around it."""
-    out = []
+def _nodes(svg: str):
+    """(element, its moves as a matrix, opacity, the frame that cuts it or None) of everything in the picture; the inside of an AWS icon is left out."""
+    frames = {}
 
-    def walk(node, m, seen) -> None:
+    def walk(node, m, seen, frame):
         for name, inside in re.findall(r"(\w+)\(([^)]*)\)", node.get("transform", "")):
             v = [float(x) for x in re.split(r"[\s,]+", inside.strip())]
             if name == "translate":
@@ -409,17 +410,74 @@ def placed_texts(svg: str) -> list[tuple[str, Box, float]]:
             g, h, i, j, k, l = step
             m = (a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e, b * k + d * l + f)
         seen *= float(node.get("opacity", 1)) * (float(node.get("fill-opacity", 1)) if node.tag == "text" else 1)
+        if node.tag == "clipPath" and len(node) and node[0].tag == "rect":
+            area = node[0]
+            frames[f"url(#{node.get('id')})"] = _moved(m, float(area.get("x", 0)), float(area.get("y", 0)), float(area.get("width")), float(area.get("height")))
+        frame = frames.get(node.get("clip-path"), frame)
+        yield node, m, seen, frame
+        for child in () if aws.MARK in node.attrib else node:
+            yield from walk(child, m, seen, frame)
+    yield from walk(ET.fromstring(f"<g>{svg}</g>"), (1, 0, 0, 1, 0, 0), 1.0, None)
+
+
+def _moved(m, x: float, y: float, w: float, h: float) -> Box:
+    """The upright box around a box that was moved by the matrix."""
+    a, b, c, d, e, f = m
+    xs, ys = zip(*((a * p + c * q + e, b * p + d * q + f) for p in (x, x + w) for q in (y, y + h)))
+    return Box(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+
+
+def placed_texts(svg: str) -> list[tuple[str, Box, float]]:
+    """(words, box, opacity) of every text in the picture, with the moves of the groups around it."""
+    out = []
+    for node, m, seen, _ in _nodes(svg):
         if node.tag == "text" and (node.text or "").strip():
-            plain = ET.tostring(node, encoding="unicode")
-            words, left, top, right, bottom = glyphs.text_boxes(plain)[0]
-            a, b, c, d, e, f = m
-            corners = [(a * x + c * y + e, b * x + d * y + f) for x in (left, right) for y in (top, bottom)]
-            xs, ys = zip(*corners)
-            out.append((words, Box(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)), seen))
-        for child in node:
-            walk(child, m, seen)
-    walk(ET.fromstring(f"<g>{svg}</g>"), (1, 0, 0, 1, 0, 0), 1.0)
+            words, left, top, right, bottom = glyphs.text_boxes(ET.tostring(node, encoding="unicode"))[0]
+            out.append((words, _moved(m, left, top, right - left, bottom - top), seen))
     return out
+
+
+# --- AWS icons -----------------------------------------------------------------
+def _marks(diagram: Diagram, layout: Layout) -> list[Finding]:
+    """AWS lets its icons be used, not changed. What the page does to them is excluded in aws.py; this looks at what the author does."""
+    found = []
+
+    def look(where: str, svg: str, scale: float, outside, ground: str, finished: bool) -> None:
+        for node, m, seen, frame in _nodes(svg) if aws.MARK in svg else ():
+            if aws.MARK not in node.attrib:
+                continue
+            one = aws.icon(node.get(aws.MARK))
+            box, size = _moved(m, 0, 0, one.side, one.side), one.side * m[0] * scale
+            faults = {
+                "is turned, mirrored or stretched; AWS does not allow that: move it, or change its size as a whole": abs(m[1]) + abs(m[2]) > 1e-6 or m[0] <= 0 or abs(m[0] - m[3]) > 1e-4 * abs(m[0]),
+                "is cut off; draw it completely inside the picture": outside(box) or frame is not None and not (
+                    box.x >= frame.x - .5 and box.y >= frame.y - .5 and box.right <= frame.right + .5 and box.bottom <= frame.bottom + .5),
+                f"is only {size:.0f} px wide in the diagram; make it {aws.SMALLEST} px or larger": 0 < size < aws.SMALLEST - .01,
+                "is half transparent in the finished picture; let it stand fully at still=": finished and .01 < seen < .99,
+            }
+            found.extend(Finding("error", where, f"the AWS icon {one.name} {fault}") for fault, holds in faults.items() if holds)
+            if finished and not one.plate and max(contrast(tint, ground) for tint in one.colors) < 1.8:
+                found.append(Finding("warning", where, f"the AWS icon {one.name} can hardly be seen on {ground}; take a light page or a light backdrop=, its own colour stays"))
+    page = diagram.page
+    for card in diagram.cards.values():
+        (w, h), scene, box = card.scene.size, card.scene, layout.cards[card.id]
+        scale = {"card": box.w / CARD_W * (CARD_W - 4) / w, "round": box.w / max(w, h), "open": box.w / w}[card.shape]
+        far = max(w, h) / 2 + .5
+        outside = (lambda b: max(math.dist((x, y), (w / 2, h / 2)) for x in (b.x, b.right) for y in (b.y, b.bottom)) > far) if card.shape == "round" else \
+            (lambda b: b.x < -.5 or b.y < -.5 or b.right > w + .5 or b.bottom > h + .5)
+        ground = own_backdrop(card) or CANVAS
+        ground = page.turn(ground) if scene.turns else ground
+        try:
+            for nth in _rounds(card):
+                for t in (scene.still, *(scene.seconds * k / MOMENTS for k in range(MOMENTS))):
+                    look(f"card {card.id}", scene.at(t, scene.look, "check", nth), scale, outside, ground, t == scene.still)
+        except Exception:                   # reported by _scene with the reason
+            continue
+    if diagram.ground:
+        stage = Box(0, 0, layout.width, layout.height)
+        look("ground", "".join(draw(Ground(diagram, layout)) for _, draw in diagram.ground), 1,
+             lambda b: b.x < stage.x or b.y < stage.y or b.right > stage.right or b.bottom > stage.bottom, page.canvas, True)
+    return list(dict.fromkeys(found))
 
 
 def _rounds(card: Card) -> range:

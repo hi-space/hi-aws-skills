@@ -8,6 +8,7 @@
     motion_diagram.py frame  DIAGRAM --at 12.5    one moment as a PNG
     motion_diagram.py sheet  DIAGRAM              many moments on one PNG
     motion_diagram.py parts  [NAME ...]           the building blocks and ready scenes with their arguments
+    motion_diagram.py icons  WORD ...             the official AWS icons whose name holds these words
 
 DIAGRAM is a Python file that defines DIAGRAM (or the folder that holds its
 diagram.py). It runs when it is read, so only open files you trust.
@@ -278,6 +279,17 @@ def parts(options) -> int:
     return 0
 
 
+def icons(options) -> int:
+    """Names only: the picture is always the one AWS drew."""
+    from motiondiagram import aws
+    found = aws.listed(options.words)
+    if not found:
+        raise SystemExit(f"no official AWS icon has {' '.join(options.words)!r} in its name; try one word of it. Without an icon, give the part a name and no icon")
+    for kind, name in found:
+        print(f"{kind:<9} {name}")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="motion_diagram.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = top.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -338,6 +350,8 @@ def parser() -> argparse.ArgumentParser:
 
     one = command("parts", parts, "list the building blocks and ready scenes with their arguments", False)
     one.add_argument("names", nargs="*", metavar="NAME", help="just these")
+    one = command("icons", icons, "list the official AWS icons whose name holds these words, such as lambda or \"ec2 instance\"", False)
+    one.add_argument("words", nargs="+", metavar="WORD", help="part of a name, or a short name such as s3")
     return top
 
 
@@ -350,11 +364,12 @@ def main() -> int:
     if getattr(options, "workers", 0) is None:
         from motiondiagram.raster import WORKERS
         options.workers = WORKERS
+    from motiondiagram.aws import UnknownIcon
     from motiondiagram.raster import ToolMissing
     from motiondiagram.spec import SpecError
     try:
         return options.work(options)
-    except (SpecError, ToolMissing) as error:
+    except (SpecError, ToolMissing, UnknownIcon) as error:
         print(f"error   {error}", file=sys.stderr)
         return 2
 

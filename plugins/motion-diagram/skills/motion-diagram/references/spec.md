@@ -122,5 +122,7 @@ Frame 0 is the finished diagram, for previews and slides. It clears within .3 s,
 | ends before the scene of ... reaches its best moment | take `seconds` out, or let the scene make its point sooner |
 | the scene of ... stops after ... s | choose a later `still`, at the end of what the scene has to show |
 | the number ... has no source | name it under `facts`, with its source or as an example |
+| there is no official AWS icon called ... | look the name up with `icons`; when there is none, take the icon out, do not take another one |
+| the AWS icon ... is turned, stretched, cut off, too small | leave `turn` and an uneven `scale` away, draw it whole and larger |
 | is cut off by the edge of the disc | draw it nearer to the middle; every corner of a box has to stay inside the circle |
 | the loop of ... jumps | see "Closing a loop" in [scenes.md](scenes.md) |

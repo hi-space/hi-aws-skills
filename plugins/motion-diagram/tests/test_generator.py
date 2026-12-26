@@ -59,7 +59,8 @@ def test_the_examples_differ_in_form_and_page():
     made = [load(SKILL / "examples" / name) for name in EXAMPLES]
     pages = [one.page for one in made]
     assert {page.light for page in pages} == {True, False} and len({page.canvas for page in pages}) >= 4
-    forms = {name: (one.canvas is None, bool(one.zones), bool(one.ground), *sorted({card.shape for card in one.cards.values()}), any(c.source is None for c in one.connectors))
+    forms = {name: (one.canvas is None, bool(one.zones), bool(one.ground), *sorted({card.shape for card in one.cards.values()}), any(c.source is None for c in one.connectors),
+                    any("data-aws-icon" in card.scene.at(card.scene.still, card.scene.look, "t") for card in one.cards.values()))
              for name, one in zip(EXAMPLES, made)}
     assert len(set(forms.values())) == len(EXAMPLES) >= 5, forms
     assert len({len(one.cards) for one in made}) >= 3 and sum(form[0] for form in forms.values()) == 1        # cards in rows are one form of several
@@ -73,7 +74,7 @@ def test_ready_scenes_pass(name):
 
 def test_every_ready_scene_is_documented():
     text = (SKILL / "references" / "scenes.md").read_text(encoding="utf-8")
-    assert re.findall(r"^\| `(\w+)\(", text, re.M) == READY
+    assert re.findall(r"^\| `(\w+)\(", text, re.M) == [*READY, "aws_service"]       # that one needs a name: tests/test_aws_icons.py
 
 
 def test_the_documented_scene_works():

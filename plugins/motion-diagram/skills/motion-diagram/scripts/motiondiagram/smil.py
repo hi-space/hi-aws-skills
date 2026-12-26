@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 from functools import lru_cache
 from xml.sax.saxutils import escape, quoteattr
 
+from . import aws
+
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 FUNCTION = re.compile(r"(\w+)\(([^)]*)\)")
 PLAIN = {"x", "y", "cx", "cy", "r", "rx", "ry", "width", "height", "x1", "y1", "x2", "y2", "opacity", "fill-opacity",
@@ -66,8 +68,13 @@ def _signs(node) -> tuple[int, int]:
     found = _known.get(id(node))
     if found is None:
         shallow = hash((node.tag, node.text or "", tuple(sorted((k, _split(k, v)[0]) for k, v in node.attrib.items()))))
-        found = _known[id(node)] = shallow, hash((shallow, tuple(_signs(child)[1] for child in node)))
+        found = _known[id(node)] = shallow, hash((shallow, tuple(_signs(child)[1] for child in _inside(node))))
     return found
+
+
+def _inside(node) -> list:
+    """An AWS icon is one thing: what it is made of is never compared and never written anew."""
+    return [] if aws.MARK in node.attrib else list(node)
 
 
 def _pair(tracks: list[Track], nodes: list, last: int) -> list[Track | None]:
@@ -94,7 +101,7 @@ def _pair(tracks: list[Track], nodes: list, last: int) -> list[Track | None]:
 
 def _add(track: Track, node, i: int, count: int) -> None:
     track.put(node, i, _signs(node))
-    nodes = list(node)
+    nodes = _inside(node)
     if not nodes:
         return
     pairs = _pair(track.children, nodes, i - 1) if i else [None] * len(nodes)
@@ -220,9 +227,12 @@ def _write(track: Track, seconds: float, out: list[str], parent_shown: list[bool
     for value, animation in wraps:
         out.append(f"<g transform={quoteattr(value)}>{animation}")
     head = "".join(f" {k}={quoteattr(v)}" for k, v in static)
-    if track.children or moving or track.text.strip():
+    icon = track.values.get(aws.MARK)
+    if track.children or moving or track.text.strip() or icon:
         out.append(f"<{track.tag}{head}>{escape(track.text) if track.text.strip() else ''}")
         out += moving
+        if icon:
+            out.append(aws.icon(next(filter(None, icon))).body)
         for child in track.children:
             _write(child, seconds, out, track.shown)
         out.append(f"</{track.tag}>")

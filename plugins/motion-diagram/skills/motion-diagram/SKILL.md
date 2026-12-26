@@ -1,6 +1,6 @@
 ---
 name: motion-diagram
-description: Use when someone wants a technical concept, system or process explained as one moving diagram - a loop, a comparison of two ways, one scene in a place, messages between participants, or stages in a row - whose parts appear one after another along labelled arrows, as gif, mp4, png and svg; or when one part of it is wanted as its own gif or svg for slides, documents or a web page. Not for AWS architecture with official icons (aws-diagram-design), editable AWS .drawio files (aws-drawio-diagram), a hand-drawn still figure (svg-figure), or a film with camera and 3D (concept-motion). Korean triggers - 움직이는 구조도, 애니메이션 다이어그램, 단계별로 나타나는 구조도, 흐름을 움직여서 보여줘, 반복 구조를 움직이는 그림으로, 두 방식 비교 애니메이션, 개념 구조도 GIF, 구조도 영상, 칸별로 따로, 각 칸 GIF, 칸마다 SVG.
+description: Use when the user wants one moving diagram that explains a system or process - a loop, two ways side by side, one place, messages between participants, stages in a row, or AWS services with their official icons - whose parts appear in turn, as gif, mp4, png and svg, or one part as its own gif or svg. Not for a film with a camera or changing scenes (concept-film in concept-motion), a still figure (svg-figure), a still AWS diagram or one stepped through in HTML (aws-diagram-design) or .drawio files (aws-drawio-diagram). Korean triggers - 움직이는 그림, 움직이는 다이어그램, 움직이는 구조도, 단계별로 나타나는 구조도, 두 방식 비교 애니메이션, 구조도 GIF, 움직이는 AWS 구성도, AWS 아이콘 GIF, 각 칸 GIF, 칸마다 SVG.
 ---
 
 # Motion diagram
@@ -50,6 +50,7 @@ Fill in every row first, in the user's language. If the material does not answer
 | a place: where things stand, move, touch or lie on each other | one picture painted under everything, with the parts in it | `examples/robot-sim-to-real/diagram.py` |
 | a conversation: who asks whom, and in which order | an exchange: one line for each participant, messages in the order of time | `examples/tool-exchange/diagram.py` |
 | stages that each need a look inside | cards in rows | `examples/rag-answer/diagram.py` |
+| a path through AWS services: which service calls which, with what | an AWS architecture: official icons, in the order of the request | `examples/s3-upload-event/diagram.py` |
 
 When the mechanism has another shape, such as layers, a tree, a funnel, a queue or a part seen through a magnifier, draw that shape. [references/forms.md](references/forms.md) tells how each form is placed. The number of parts is the number the mechanism has, three or nine; the part the takeaway is about is the largest. Before any code, write the size of the canvas and the middle, width and height of every part as a list into the comment at the top of `diagram.py`; `PLAN` takes only its ten rows.
 
@@ -95,7 +96,7 @@ Make a folder with a `diagram.py` that defines `PLAN` and `DIAGRAM`. Read the ex
 
 - [references/forms.md](references/forms.md): how to place each form, with the lines of code that do it.
 - [references/spec.md](references/spec.md): every entry of `DIAGRAM`, going round again, timing, what to do when a check fails.
-- [references/scenes.md](references/scenes.md): nine ready scenes for software subjects, the parts to build your own from, and how to make one loop.
+- [references/scenes.md](references/scenes.md): ten ready scenes for software subjects, the parts to build your own from, and how to make one loop.
 
 ```bash
 python3 $T parts                   # every building block and ready scene with its arguments
@@ -105,6 +106,14 @@ python3 $T parts chip packet       # only these
 When several parts follow one example through the system, draw its things once and use them in every scene: the same thing keeps its shape, colour and number from scene to scene.
 
 A diagram file is Python and runs when it is opened, so open only files you wrote or trust.
+
+**AWS services** are shown with their official icons, which come with this skill:
+
+```bash
+python3 $T icons lambda            # the official names that hold this word
+```
+
+`p.aws_icon("AWS Lambda", x, y, size)` draws one in a scene, `p.aws_group("VPC", x, y, w, h)` a frame with its badge in the ground, and `scenes.aws_service("AWS Lambda")` is a whole part. The icon is a mark of AWS: never draw one yourself, never colour, turn, stretch, crop or imitate it, and never take the icon of another service for one that is missing. When a name is not found the program says so; then give the part its name without an icon, and tell the user. How such a diagram is placed: [references/forms.md](references/forms.md), "AWS architecture".
 
 ## 5. Check, then look
 
@@ -116,7 +125,7 @@ python3 $T sheet  my-topic --start 30 --end 34 --count 16      # a closer look a
 python3 $T frame  my-topic --at 12.5
 ```
 
-`check` stops on labels that overlap, words wider than their card, a line through a card or a zone name, a card or line that no step shows, a line to a part that is not there yet, a step too short to finish, and any loop, scene or film, whose end does not lead back to its start. In a picture placed by hand it also stops on parts and words that lie on each other or run out of the picture, and on a line that misses its part. It warns about a line without a label, a caption too long to read, a step that ends before its scene has made its point, a scene that stops too soon to be understood, a step that goes back to a part without a line, a thing cut off by the edge of a disc, a missing plan row, a number without a source, also when a scene writes it, and wording that is not literal. Fix the cause; `--force` is only for a draft. Words that are too wide are reported alone: shorten them and run `check` again, it looks at the places after that.
+`check` stops on labels that overlap, words wider than their card, a line through a card or a zone name, a card or line that no step shows, a line to a part that is not there yet, a step too short to finish, and any loop, scene or film, whose end does not lead back to its start. In a picture placed by hand it also stops on parts and words that lie on each other or run out of the picture, and on a line that misses its part. An AWS icon that is turned, stretched, cut off, half transparent or under 16 px is an error too. It warns about a line without a label, a caption too long to read, a step that ends before its scene has made its point, a scene that stops too soon to be understood, a step that goes back to a part without a line, a thing cut off by the edge of a disc, a missing plan row, a number without a source, also when a scene writes it, and wording that is not literal. Fix the cause; `--force` is only for a draft. Words that are too wide are reported alone: shorten them and run `check` again, it looks at the places after that.
 
 Passing is not enough. `check` compares the words of a scene with each other and with the edge of the picture, not with its shapes, and it finds things that are cut off only in discs. Open the finished diagram (`frame --at 0`), the sheet of the film and one of every scene you drew yourself, and look for what a program cannot judge:
 

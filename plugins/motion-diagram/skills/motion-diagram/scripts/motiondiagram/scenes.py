@@ -287,3 +287,15 @@ def context_window(stroke=p.SKY, mark=p.GOLD):
         link = p.path("M222 91h20", p.VIOLET, 2.4) + p.packet(222 + 18 * c.turn(6), 91, p.VIOLET, 7, math.sin(math.pi * c.turn(6)))
         return "".join(out) + frame + link + p.chip(272, 91, 46, p.VIOLET, .3 + .4 * c.wave(4))
     return context_window
+
+
+def aws_service(name, mark=p.GOLD):
+    """One AWS service as a part of an architecture: its official icon stands still, and a line round it is drawn while the service is told. For a square open picture."""
+    p.aws_icon(name, 0, 0)                              # a wrong name is told when the file is read
+
+    @scene(seconds=4, still=3, backdrop=None, size=(140, 140))
+    def aws_service(c):
+        corners = [(70, 8), (132, 8), (132, 132), (8, 132), (8, 8), (70, 8)]
+        seen = p.between(c.t, .2, 2.4, .3)
+        return p.aws_icon(name, 70, 70, 96) + (p.group(p.draw_line(corners, p.ease(p.span(c.t, .3, 1.6)), mark, 3), opacity=seen) if seen > 0 else "")
+    return aws_service

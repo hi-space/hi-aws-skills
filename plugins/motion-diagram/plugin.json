@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "motion-diagram",
-  "description": "Use when the user wants one moving picture whose parts appear one after another to explain how a technology or a system works. The form follows the subject: a loop as a ring, two ways side by side, one scene in a place, messages between participants, stages as cards in rows, or a shape of its own, on a light, dark or coloured page. Delivered as gif, mp4, png and svg, and every part can also be exported alone as a moving gif or svg for slides and documents. Not for a film with changing scenes or a camera (concept-motion), a still figure (svg-figure), or an architecture diagram with official AWS icons (aws-diagram-design). Korean triggers: 움직이는 다이어그램, 애니메이션 구조도, 단계별로 나타나는 그림, 반복 구조를 움직이는 그림으로, 두 방식 비교 애니메이션, 다이어그램 gif로 만들어줘, 작동 순서 도표, 칸별로 gif 따로 빼줘.",
-  "version": "1.0.0",
+  "description": "Use when the user wants one moving diagram whose parts appear in turn to explain how a technology or a system works. The form follows the subject: a loop as a ring, two ways side by side, one scene in a place, messages between participants, stages as cards in rows, AWS services with their official icons, or a shape of its own, on a page of any colour. Delivered as gif, mp4, png and svg, and every part can also be exported alone as a moving gif or svg. Not for a film with changing scenes or a camera (concept-motion), a still figure (svg-figure), or a still AWS diagram or one stepped through in HTML (aws-diagram-design). Korean triggers: 움직이는 그림, 움직이는 다이어그램, 움직이는 구조도, 단계별로 나타나는 그림, 두 방식 비교 애니메이션, 다이어그램 gif로 만들어줘, 움직이는 AWS 구성도, AWS 아이콘 GIF, 칸별로 gif 따로 빼줘.",
+  "version": "1.1.0",
   "author": {
     "name": "hi-space"
   },
