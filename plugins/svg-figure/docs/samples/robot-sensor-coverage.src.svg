@@ -1,0 +1,37 @@
+<svg viewBox="0 0 560 570" role="img" aria-labelledby="robot-sensor-coverage-title robot-sensor-coverage-desc">
+<title id="robot-sensor-coverage-title">이동 로봇의 센서 위치와 감지 범위를 위에서 본 그림</title>
+<desc id="robot-sensor-coverage-desc">로봇 앞쪽의 카메라는 진행 방향을 촬영합니다. 가운데의 LiDAR는 주변 전체의 거리를 측정하고, 뒤쪽의 초음파 센서 두 개는 가까운 물체를 감지합니다. 바퀴는 양옆에 있습니다. 범위와 배치는 개념도입니다.</desc>
+<defs><marker id="robot-sensor-coverage-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="var(--muted)"/></marker></defs>
+<circle cx="280" cy="320" r="165" fill="var(--muted)" stroke="var(--muted)" stroke-width="1.5" fill-opacity="0.14" stroke-dasharray="6 4"/>
+<path d="M280 252 L175 70 A210 210 0 0 1 385 70 Z" fill="var(--muted)" stroke="var(--muted)" stroke-width="1.5" fill-opacity="0.2" stroke-dasharray="6 4"/>
+<path d="M248 402 L214 470 A76 76 0 0 0 282 470 Z" fill="var(--muted)" stroke="var(--muted)" stroke-width="1.5" fill-opacity="0.2" stroke-dasharray="6 4"/>
+<path d="M312 402 L278 470 A76 76 0 0 0 346 470 Z" fill="var(--muted)" stroke="var(--muted)" stroke-width="1.5" fill-opacity="0.2" stroke-dasharray="6 4"/>
+<rect x="198" y="268" width="18" height="46" rx="5" fill="var(--line)" stroke="var(--ink)" stroke-width="1.5"/>
+<rect x="198" y="348" width="18" height="46" rx="5" fill="var(--line)" stroke="var(--ink)" stroke-width="1.5"/>
+<rect x="344" y="268" width="18" height="46" rx="5" fill="var(--line)" stroke="var(--ink)" stroke-width="1.5"/>
+<rect x="344" y="348" width="18" height="46" rx="5" fill="var(--line)" stroke="var(--ink)" stroke-width="1.5"/>
+<rect x="212" y="244" width="136" height="166" rx="22" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+<rect x="262" y="248" width="36" height="16" rx="5" fill="var(--band)" stroke="var(--ink)" stroke-width="1.5"/>
+<circle cx="280" cy="320" r="24" fill="var(--band)" stroke="var(--ink)" stroke-width="2"/>
+<circle cx="280" cy="320" r="9" fill="var(--ink)"/>
+<rect x="238" y="392" width="20" height="12" rx="4" fill="var(--band)" stroke="var(--ink)" stroke-width="1.5"/>
+<rect x="302" y="392" width="20" height="12" rx="4" fill="var(--band)" stroke="var(--ink)" stroke-width="1.5"/>
+<path d="M290 256 L440 130" fill="none" stroke="var(--ink)" stroke-width="1.5"/>
+<circle cx="290" cy="256" r="4" fill="var(--ink)"/>
+<path d="M300 320 L466 320" fill="none" stroke="var(--ink)" stroke-width="1.5"/>
+<circle cx="300" cy="320" r="4" fill="var(--ink)"/>
+<path d="M312 398 L438 492" fill="none" stroke="var(--ink)" stroke-width="1.5"/>
+<circle cx="312" cy="398" r="4" fill="var(--ink)"/>
+<path d="M207 371 L92 430" fill="none" stroke="var(--ink)" stroke-width="1.5"/>
+<circle cx="207" cy="371" r="4" fill="var(--ink)"/>
+<text x="446" y="134" font-size="17" font-weight="700" fill="var(--ink)">전방 카메라</text>
+<text x="472" y="326" font-size="17" font-weight="700" fill="var(--ink)">LiDAR</text>
+<text x="444" y="502" font-size="17" font-weight="700" fill="var(--ink)">초음파 센서</text>
+<text x="20" y="452" font-size="17" font-weight="700" fill="var(--ink)">구동 바퀴</text>
+<text x="280" y="108" font-size="17" text-anchor="middle" fill="var(--muted)">촬영 영역</text>
+<text x="202" y="230" font-size="17" text-anchor="middle" fill="var(--muted)">측정 영역</text>
+<text x="280" y="508" font-size="17" text-anchor="middle" fill="var(--muted)">근거리 감지</text>
+<path d="M40 120 V50" fill="none" stroke="var(--muted)" stroke-width="2" marker-end="url(#robot-sensor-coverage-arr)"/>
+<text x="54" y="92" font-size="17" fill="var(--muted)">진행 방향</text>
+<text x="20" y="552" font-size="17" fill="var(--muted)">감지 범위 개념도, 실제 축척과 다름</text>
+</svg>

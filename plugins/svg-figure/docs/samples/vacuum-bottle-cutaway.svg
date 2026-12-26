@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 620" role="img" aria-labelledby="vacuum-bottle-cutaway-title vacuum-bottle-cutaway-desc" font-family='"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif'>
+<title id="vacuum-bottle-cutaway-title">진공 보온병의 오른쪽 절반을 잘라 이중벽과 진공층을 보여 주는 단면</title>
+<desc id="vacuum-bottle-cutaway-desc">보온병은 외벽과 내벽의 이중 구조이고 두 벽 사이에 진공층이 있습니다. 공기가 거의 없는 진공층은 열의 전도와 대류를 줄여 음료의 온도를 유지합니다. 위쪽은 마개로 막습니다.</desc><rect x="0" y="0" width="560" height="620" fill="#f5f8fa"/>
+<defs><clipPath id="vacuum-bottle-cutaway-half"><rect x="280" y="120" width="130" height="460"/></clipPath></defs>
+<rect x="170" y="140" width="220" height="430" rx="34" fill="#ffffff" stroke="#13202a" stroke-width="2"/>
+<g clip-path="url(#vacuum-bottle-cutaway-half)">
+<rect x="170" y="140" width="220" height="430" rx="34" fill="#566874"/>
+<rect x="183" y="166" width="194" height="391" rx="26" fill="#ffe46b"/>
+<rect x="209" y="140" width="142" height="389" rx="18" fill="#566874"/>
+<rect x="222" y="140" width="116" height="376" rx="10" fill="#ffffff"/>
+<path d="M222 232 H338 V506 A10 10 0 0 1 328 516 H222 Z" fill="#c3cfd7"/>
+</g>
+<path d="M280 140 H356 A34 34 0 0 1 390 174 V536 A34 34 0 0 1 356 570 H280" fill="none" stroke="#13202a" stroke-width="2"/>
+<rect x="222" y="140" width="116" height="34" rx="4" fill="#e9eff3" stroke="#13202a" stroke-width="1.5"/>
+<rect x="196" y="62" width="168" height="80" rx="16" fill="#ffffff" stroke="#13202a" stroke-width="2"/>
+<path d="M216 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M232 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M248 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M264 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M280 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M296 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M312 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M328 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M344 80 V124" fill="none" stroke="#c3cfd7" stroke-width="2"/>
+<path d="M280 174 V570" fill="none" stroke="#13202a" stroke-width="1.5"/>
+<path d="M196 200 V500" fill="none" stroke="#c3cfd7" stroke-width="4" stroke-linecap="round"/>
+<path d="M340 100 L422 100" fill="none" stroke="#13202a" stroke-width="1.5"/>
+<circle cx="340" cy="100" r="4" fill="#13202a"/>
+<text x="430" y="106" font-size="17" font-weight="700" fill="#13202a">마개</text>
+<path d="M384 218 L422 218" fill="none" stroke="#13202a" stroke-width="1.5"/>
+<circle cx="384" cy="218" r="4" fill="#13202a"/>
+<text x="430" y="224" font-size="17" font-weight="700" fill="#13202a">외벽</text>
+<path d="M364 302 L422 302" fill="none" stroke="#13202a" stroke-width="1.5"/>
+<circle cx="364" cy="302" r="4" fill="#13202a"/>
+<text x="430" y="308" font-size="18" font-weight="700" fill="#13202a">진공층</text>
+<path d="M344 412 L422 412" fill="none" stroke="#13202a" stroke-width="1.5"/>
+<circle cx="344" cy="412" r="4" fill="#13202a"/>
+<text x="430" y="418" font-size="17" font-weight="700" fill="#13202a">내벽</text>
+<path d="M310 490 L422 490" fill="none" stroke="#13202a" stroke-width="1.5"/>
+<circle cx="310" cy="490" r="4" fill="#13202a"/>
+<text x="430" y="496" font-size="17" font-weight="700" fill="#13202a">음료</text>
+<text x="430" y="332" font-size="17" fill="#566874">열의 전도와</text>
+<text x="430" y="356" font-size="17" fill="#566874">대류를 줄임</text>
+<text x="20" y="602" font-size="17" fill="#566874">내부 구조 개념도</text>
+</svg>

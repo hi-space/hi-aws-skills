@@ -10,6 +10,44 @@
 - **박스 나열로 끝내지 않습니다.** 위치·크기·선·색이 각각 뜻을 갖게 하고, 실물이 주제면 실물을 그립니다(부품 위치, 감지 범위, 절개, 분해, 동작, 장면 순서).
 - **그림 안에 범례를 넣지 않습니다.** 접근성용 `<title>`과 `<desc>`를 채웁니다.
 
+## 샘플
+
+아래는 모두 이 스킬로 그린 그림입니다. 원본(`.src.svg`), 납품용 `.svg`, `.png`가 [docs/samples/](docs/samples/)에 있습니다.
+
+### 캐시 적용 전후 비교
+
+전후 비교, 전체 폭. 같은 요소를 같은 자리에 두고 새로 추가한 캐시에만 색을 씁니다. ([원본](docs/samples/cache-before-after.src.svg) · [svg](docs/samples/cache-before-after.svg) · [png](docs/samples/cache-before-after.png))
+
+![캐시 적용 전에는 모든 읽기 요청이, 적용 후에는 캐시에 없는 데이터만 데이터베이스로 가는 비교 그림](docs/samples/cache-before-after.svg)
+
+같은 원본을 `--theme dark`로 내면 다음과 같습니다.
+
+![같은 비교 그림의 다크 버전](docs/samples/cache-before-after.dark.svg)
+
+### 이동 로봇의 센서 배치와 감지 범위
+
+센서 배치도, 본문 폭. 로봇을 위에서 본 모습으로 그리고 센서마다 감지 범위를 표시합니다. ([원본](docs/samples/robot-sensor-coverage.src.svg) · [svg](docs/samples/robot-sensor-coverage.svg) · [png](docs/samples/robot-sensor-coverage.png))
+
+![위에서 본 로봇에 카메라, LiDAR, 초음파 센서의 위치와 감지 범위를 표시한 그림](docs/samples/robot-sensor-coverage.svg)
+
+### 진공 보온병의 단면
+
+단면도, 본문 폭. 오른쪽 절반을 잘라 이중벽 안의 진공층을 강조합니다. ([원본](docs/samples/vacuum-bottle-cutaway.src.svg) · [svg](docs/samples/vacuum-bottle-cutaway.svg) · [png](docs/samples/vacuum-bottle-cutaway.png))
+
+![보온병의 오른쪽 절반을 잘라 외벽, 진공층, 내벽을 보여 주는 그림](docs/samples/vacuum-bottle-cutaway.svg)
+
+### 로봇의 장애물 우회 과정
+
+장면 순서, 전체 폭. 시점과 상자의 위치를 고정하고 로봇의 움직임만 바꿉니다. ([원본](docs/samples/obstacle-avoidance.src.svg) · [svg](docs/samples/obstacle-avoidance.svg) · [png](docs/samples/obstacle-avoidance.png))
+
+![로봇이 상자를 감지하고 정지한 뒤 우회하는 세 장면](docs/samples/obstacle-avoidance.svg)
+
+### 문서 검색에 재순위 단계 추가
+
+구조와 흐름, 본문 폭. 파랑은 신규, 초록은 확정, 빨간 점선은 미확인, 회색 점선은 조건부 제안입니다. ([원본](docs/samples/rerank-flow.src.svg) · [svg](docs/samples/rerank-flow.svg) · [png](docs/samples/rerank-flow.png))
+
+![벡터 검색과 답변 생성 사이에 재순위 단계를 추가한 구조 그림](docs/samples/rerank-flow.svg)
+
 ## 산출물
 
 | 파일 | 역할 |

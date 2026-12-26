@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" role="img" aria-labelledby="cache-before-after-title cache-before-after-desc" font-family='"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif'>
+<title id="cache-before-after-title">캐시를 추가하면 데이터베이스로 가는 읽기 요청이 줄어드는 구조</title>
+<desc id="cache-before-after-desc">적용 전에는 애플리케이션의 모든 읽기 요청이 데이터베이스로 갑니다. 적용 후에는 새로 추가한 캐시가 요청을 먼저 받아 저장된 데이터로 응답하고, 캐시에 없는 데이터만 데이터베이스에서 조회합니다.</desc><rect x="0" y="0" width="1120" height="520" fill="#0b1115"/>
+<defs><marker id="cache-before-after-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#9db0bc"/></marker></defs>
+<rect x="10" y="10" width="535" height="500" rx="12" fill="#18232b" stroke="#34444e" stroke-width="1"/>
+<text x="30" y="44" font-size="18" font-weight="700" fill="#9db0bc">캐시 적용 전</text>
+<rect x="575" y="10" width="535" height="500" rx="12" fill="#18232b" stroke="#34444e" stroke-width="1"/>
+<text x="595" y="44" font-size="18" font-weight="700" fill="#9db0bc">캐시 적용 후</text>
+<path d="M180 142 V380" fill="none" stroke="#9db0bc" stroke-width="2" marker-end="url(#cache-before-after-arr)"/>
+<path d="M230 142 V376" fill="none" stroke="#9db0bc" stroke-width="2" marker-end="url(#cache-before-after-arr)"/>
+<path d="M280 142 V380" fill="none" stroke="#9db0bc" stroke-width="2" marker-end="url(#cache-before-after-arr)"/>
+<path d="M745 142 V212" fill="none" stroke="#9db0bc" stroke-width="2" marker-end="url(#cache-before-after-arr)"/>
+<path d="M795 142 V212" fill="none" stroke="#9db0bc" stroke-width="2" marker-end="url(#cache-before-after-arr)"/>
+<path d="M845 142 V212" fill="none" stroke="#9db0bc" stroke-width="2" marker-end="url(#cache-before-after-arr)"/>
+<path d="M795 290 V376" fill="none" stroke="#9db0bc" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#cache-before-after-arr)"/>
+<rect x="120" y="80" width="220" height="60" rx="10" fill="#141d23" stroke="#34444e" stroke-width="2"/>
+<text x="230" y="117" font-size="19" font-weight="700" text-anchor="middle" fill="#e5ecf0">애플리케이션</text>
+<path d="M145 396 V458 A85 16 0 0 0 315 458 V396 A85 16 0 0 0 145 396 Z" fill="#141d23" stroke="#34444e" stroke-width="2"/>
+<ellipse cx="230" cy="396" rx="85" ry="16" fill="#141d23" stroke="#34444e" stroke-width="2"/>
+<text x="230" y="444" font-size="19" font-weight="700" text-anchor="middle" fill="#e5ecf0">데이터베이스</text>
+<rect x="685" y="80" width="220" height="60" rx="10" fill="#141d23" stroke="#34444e" stroke-width="2"/>
+<text x="795" y="117" font-size="19" font-weight="700" text-anchor="middle" fill="#e5ecf0">애플리케이션</text>
+<path d="M710 396 V458 A85 16 0 0 0 880 458 V396 A85 16 0 0 0 710 396 Z" fill="#141d23" stroke="#34444e" stroke-width="2"/>
+<ellipse cx="795" cy="396" rx="85" ry="16" fill="#141d23" stroke="#34444e" stroke-width="2"/>
+<text x="795" y="444" font-size="19" font-weight="700" text-anchor="middle" fill="#e5ecf0">데이터베이스</text>
+<rect x="685" y="216" width="220" height="74" rx="10" fill="#123744" stroke="#5ec5df" stroke-width="2"/>
+<text x="795" y="247" font-size="19" font-weight="700" text-anchor="middle" fill="#e5ecf0">캐시</text>
+<text x="795" y="273" font-size="16" text-anchor="middle" fill="#9db0bc">자주 읽는 데이터</text>
+<text x="300" y="256" font-size="17" font-weight="700" fill="#e5ecf0">모든 읽기 요청이</text>
+<text x="300" y="280" font-size="17" font-weight="700" fill="#e5ecf0">데이터베이스로 전달</text>
+<text x="920" y="247" font-size="17" font-weight="700" fill="#e5ecf0">저장된 데이터는</text>
+<text x="920" y="271" font-size="17" font-weight="700" fill="#e5ecf0">캐시가 바로 응답</text>
+<text x="815" y="340" font-size="17" fill="#9db0bc">캐시에 없는 데이터만 조회</text>
+</svg>

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 345" role="img" aria-labelledby="obstacle-avoidance-title obstacle-avoidance-desc" font-family='"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",system-ui,sans-serif'>
+<title id="obstacle-avoidance-title">이동 로봇이 상자를 감지하고 정지한 뒤 우회하는 세 장면</title>
+<desc id="obstacle-avoidance-desc">첫 장면에서 로봇의 LiDAR가 앞쪽 상자를 측정합니다. 둘째 장면에서 로봇은 상자와 닿기 전에 멈춥니다. 셋째 장면에서 로봇은 새 경로를 계산해 상자의 옆을 지나갑니다. 상자의 위치는 세 장면에서 같습니다.</desc><rect x="0" y="0" width="1120" height="345" fill="#f5f8fa"/>
+<defs><marker id="obstacle-avoidance-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#566874"/></marker></defs>
+<rect x="10" y="10" width="350" height="250" rx="12" fill="#e9eff3" stroke="#c3cfd7" stroke-width="1"/>
+<path d="M90 170 L216 98 A145 145 0 0 1 216 242 Z" fill="#566874" stroke="#566874" stroke-width="1.5" fill-opacity="0.18" stroke-dasharray="6 4"/>
+<rect x="194" y="134" width="50" height="72" rx="6" fill="#ffffff" stroke="#13202a" stroke-width="2"/>
+<path d="M194 158 H244 M219 134 V158" fill="none" stroke="#13202a" stroke-width="2"/>
+<rect x="28" y="138" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="28" y="194" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="62" y="138" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="62" y="194" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="18" y="144" width="72" height="52" rx="12" fill="#ffffff" stroke="#13202a" stroke-width="2"/>
+<circle cx="50" cy="170" r="11" fill="#e9eff3" stroke="#13202a" stroke-width="1.5"/>
+<path d="M70 161 L82 170 L70 179 Z" fill="#13202a"/>
+<circle cx="26" cy="294" r="14" fill="#13202a"/>
+<text x="26" y="300" font-size="17" font-weight="700" text-anchor="middle" fill="#ffffff">1</text>
+<text x="52" y="301" font-size="19" font-weight="700" fill="#13202a">감지</text>
+<text x="52" y="328" font-size="17" fill="#566874">LiDAR가 앞쪽 상자를 측정</text>
+<rect x="385" y="10" width="350" height="250" rx="12" fill="#e9eff3" stroke="#c3cfd7" stroke-width="1"/>
+<rect x="569" y="134" width="50" height="72" rx="6" fill="#ffffff" stroke="#13202a" stroke-width="2"/>
+<path d="M569 158 H619 M594 134 V158" fill="none" stroke="#13202a" stroke-width="2"/>
+<rect x="393" y="144" width="72" height="52" rx="12" fill="#e9eff3" stroke="#566874" stroke-width="1.5" stroke-dasharray="6 4"/>
+<rect x="483" y="138" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="483" y="194" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="517" y="138" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="517" y="194" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="473" y="144" width="72" height="52" rx="12" fill="#ffffff" stroke="#13202a" stroke-width="2"/>
+<circle cx="505" cy="170" r="11" fill="#e9eff3" stroke="#13202a" stroke-width="1.5"/>
+<path d="M525 161 L537 170 L525 179 Z" fill="#13202a"/>
+<path d="M557 112 V228" fill="none" stroke="#13202a" stroke-width="3"/>
+<circle cx="401" cy="294" r="14" fill="#13202a"/>
+<text x="401" y="300" font-size="17" font-weight="700" text-anchor="middle" fill="#ffffff">2</text>
+<text x="427" y="301" font-size="19" font-weight="700" fill="#13202a">정지</text>
+<text x="427" y="328" font-size="17" fill="#566874">상자와 닿기 전에 주행을 멈춤</text>
+<rect x="760" y="10" width="350" height="250" rx="12" fill="#e9eff3" stroke="#c3cfd7" stroke-width="1"/>
+<rect x="944" y="134" width="50" height="72" rx="6" fill="#ffffff" stroke="#13202a" stroke-width="2"/>
+<path d="M944 158 H994 M969 134 V158" fill="none" stroke="#13202a" stroke-width="2"/>
+<rect x="848" y="144" width="72" height="52" rx="12" fill="#e9eff3" stroke="#566874" stroke-width="1.5" stroke-dasharray="6 4"/>
+<path d="M884 140 C892 42 1055 42 1058 130" fill="none" stroke="#566874" stroke-width="2" marker-end="url(#obstacle-avoidance-arr)"/>
+<rect x="1032" y="138" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="1032" y="194" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="1066" y="138" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="1066" y="194" width="20" height="8" rx="3" fill="#13202a"/>
+<rect x="1022" y="144" width="72" height="52" rx="12" fill="#ffffff" stroke="#13202a" stroke-width="2"/>
+<circle cx="1054" cy="170" r="11" fill="#e9eff3" stroke="#13202a" stroke-width="1.5"/>
+<path d="M1074 161 L1086 170 L1074 179 Z" fill="#13202a"/>
+<circle cx="776" cy="294" r="14" fill="#13202a"/>
+<text x="776" y="300" font-size="17" font-weight="700" text-anchor="middle" fill="#ffffff">3</text>
+<text x="802" y="301" font-size="19" font-weight="700" fill="#13202a">우회</text>
+<text x="802" y="328" font-size="17" fill="#566874">새 경로를 계산해 상자를 지나감</text>
+</svg>
