@@ -101,3 +101,14 @@ def test_the_font_is_the_unchanged_one_with_its_licence():
     folder = SKILL / "assets" / "fonts"
     assert (folder / "PretendardVariable.woff2").stat().st_size > 1_500_000
     assert "SIL OPEN FONT LICENSE Version 1.1" in (folder / "Pretendard-OFL.txt").read_text(encoding="utf-8")
+
+
+def test_force_is_told_where_it_works():
+    """The documents name --force only together with the commands that take it."""
+    takes = {name for name, one in next(a for a in tool.parser()._actions if a.dest == "command").choices.items() if "--force" in one.format_help()}
+    assert takes == {"render", "cards"}
+    for doc in [*DOCS, PLUGIN / "README.md"]:
+        for sentence in re.findall(r"[^.;|\n]*--force[^.;|\n]*", doc.read_text(encoding="utf-8")):
+            assert all(name in sentence for name in takes), f"{doc.name}: {sentence}"
+    assert "--force" in SKILL_MD
+
