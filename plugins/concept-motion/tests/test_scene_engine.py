@@ -1,6 +1,7 @@
 """Checks for the scene engine of concept-film. Offline, no browser: python3 -m pytest tests/test_scene_engine.py -q"""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -429,3 +430,45 @@ def test_a_film_from_the_background_gets_its_colour_entry(tmp_path):
     curve = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=color_transfer", "-of", "csv=p=0", str(film)], capture_output=True, text=True).stdout.strip()
     assert curve == "iec61966-2-1"
     assert node(SKILL / "scripts/hf.mjs", "tag", tmp_path / "none.mp4").returncode == 2 and node(SKILL / "scripts/hf.mjs", "tag").returncode == 2
+
+
+@needs_node
+@pytest.mark.parametrize("where", [".hyperframes", ".hyperframes/light", ".hyperframes/light/assets", ".hyperframes/light/index.html"])
+def test_a_link_in_the_place_of_the_copy_is_never_followed(film, tmp_path, where):
+    """A film folder may come from somebody else. What a link in it points to is neither emptied nor written to."""
+    outside = tmp_path / "outside"
+    (outside / "light").mkdir(parents=True)
+    for name in ("mine.txt", "light/mine.txt", "index.html"):
+        (outside / name).write_text("keep")
+    (film / where).parent.mkdir(parents=True, exist_ok=True)
+    (film / where).symlink_to(outside / "index.html" if where.endswith(".html") else outside)
+    before = {f: f.read_bytes() for f in outside.rglob("*") if f.is_file()}
+    codes, started, _ = commands(film, ["check"])
+    assert codes == [0] and len(started) == 1
+    assert {f: f.read_bytes() for f in outside.rglob("*") if f.is_file()} == before
+    if where == ".hyperframes":                         # somebody may keep it on another disk
+        assert (film / where).is_symlink() and started[0]["args"] == ["check"]
+    else:
+        assert Path(started[0]["args"][1]).resolve().is_relative_to(film.resolve())
+
+
+@needs_node
+@pytest.mark.parametrize("kind", ["file", "folder", "loop"])
+def test_a_film_with_links_in_it_is_checked_as_it_is(film, tmp_path, kind):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret")
+    (film / "assets/linked").symlink_to({"file": outside / "secret.txt", "folder": outside, "loop": film}[kind])
+    codes, started, said = commands(film, ["check"], ["check", "--exposures", "2"])
+    assert codes == [0, 0] and [run["args"] for run in started] == [["check"], ["check"]] and "link" in said
+    assert not [f for f in (film / ".hyperframes").rglob("*") if f.name in ("linked", "secret.txt")]
+
+
+@needs_node
+def test_a_planted_index_does_not_reach_another_file(film, tmp_path):
+    other = tmp_path / "other.html"
+    other.write_text("keep")
+    (film / ".hyperframes/light").mkdir(parents=True)
+    os.link(other, film / ".hyperframes/light/index.html")
+    commands(film, ["check"])
+    assert other.read_text() == "keep"

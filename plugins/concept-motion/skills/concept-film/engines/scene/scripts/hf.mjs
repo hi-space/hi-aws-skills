@@ -10,7 +10,7 @@
 // Anything that uploads, signs in, sends feedback, talks to an outside service or starts a preview
 // server is refused here, before npx is started. Node standard library only.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,24 +119,38 @@ const CHECK_EXPOSURES = 4;
 const SAMPLES = /((?:"|&quot;)id(?:"|&quot;)\s*:\s*(?:"|&quot;)samples(?:"|&quot;)[^{}]*?(?:"|&quot;)default(?:"|&quot;)\s*:\s*)(\d+)/;
 const OUTPUT = /^(\.hyperframes|node_modules|renders|__pycache__|\.git)$/;
 
+const look = (path) => lstatSync(path, { throwIfNoEntry: false });
+
+/** Is there a link among the files a copy would hold? It could lead out of the film, or in a circle. */
+function hasLink(folder) {
+  return readdirSync(folder, { withFileTypes: true }).some(
+    (entry) => !OUTPUT.test(entry.name) && (entry.isSymbolicLink() || (entry.isDirectory() && hasLink(join(folder, entry.name)))),
+  );
+}
+
+/** Makes a real folder of `path`. A link or a file in its place is removed; what a link points to is not touched. */
+function realFolder(path) {
+  if (look(path) && !look(path).isDirectory()) rmSync(path);
+  mkdirSync(path, { recursive: true });
+}
+
 /** Makes `to` hold what `from` holds. Files are hard links, so this costs no space; what is already the same is left alone. */
 function mirror(from, to, keep = []) {
-  mkdirSync(to, { recursive: true });
+  realFolder(to);
   const names = readdirSync(from).filter((name) => !OUTPUT.test(name) && !keep.includes(name));
   for (const old of readdirSync(to)) if (old !== ".hyperframes" && !keep.includes(old) && !names.includes(old)) rmSync(join(to, old), { recursive: true });
   for (const name of names) {
     const [source, target] = [join(from, name), join(to, name)];
-    const now = statSync(source);
-    const there = statSync(target, { throwIfNoEntry: false });
+    const now = lstatSync(source);
+    const there = look(target);
     if (now.isDirectory()) {
-      if (there && !there.isDirectory()) rmSync(target);
       mirror(source, target);
       continue;
     }
-    if (there && (there.ino === now.ino && there.dev === now.dev || there.size === now.size && Math.abs(there.mtimeMs - now.mtimeMs) < 2)) continue;
+    if (there?.isFile() && (there.ino === now.ino && there.dev === now.dev || there.size === now.size && Math.abs(there.mtimeMs - now.mtimeMs) < 2)) continue;
     rmSync(target, { recursive: true, force: true });
     try {
-      linkSync(realpathSync(source), target);
+      linkSync(source, target);
     } catch {
       copyFileSync(source, target); // a disk without hard links
       utimesSync(target, now.atime, now.mtime);
@@ -165,11 +179,16 @@ export function withExposures(args, cwd = process.cwd()) {
   const own = Number(page.match(SAMPLES)?.[2]);
   const wanted = asked === null ? CHECK_EXPOSURES : Number(asked);
   if (!own || own === wanted || (asked === null && own < wanted)) return { args: rest }; // no such variable, or nothing to gain
+  if (hasLink(film) || look(join(film, ".hyperframes"))?.isSymbolicLink()) return { args: rest, note: `the film folder has links in it, so it is checked as it is, with ${own} exposures per frame.` };
   const light = join(film, ".hyperframes", "light");
+  realFolder(join(film, ".hyperframes"));
   mirror(film, light, ["index.html"]);
   const changed = page.replace(SAMPLES, `$1${wanted}`);
   const target = join(light, "index.html");
-  if (!existsSync(target) || readFileSync(target, "utf8") !== changed) writeFileSync(target, changed);
+  if (!look(target)?.isFile() || readFileSync(target, "utf8") !== changed) {
+    rmSync(target, { recursive: true, force: true });
+    writeFileSync(target, changed, { flag: "wx" });
+  }
   if (named >= 0) options.splice(named, 1);
   return {
     args: [command, light, ...options],
