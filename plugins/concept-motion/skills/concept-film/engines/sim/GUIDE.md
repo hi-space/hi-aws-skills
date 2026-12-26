@@ -6,6 +6,8 @@ The plan, the words on screen and the hand-over are the same for every style and
 
 `$S` below is the folder this file is in. Needs Node 20 or later, Python 3, ffmpeg and a Chromium (`npx playwright install chromium`, or `$CHROMIUM`).
 
+**How long it takes.** Stills and checks take seconds, also without a GPU: seven stills took 12 s on a shared server. The capture is the long part. There 3 s of film (180 frames of the robot example) took 73 s in one piece and 33 s in three parts at the same time, so a film of 60 s is an estimate of 25 min, or 11 min in three parts ("Long renders" in [references/simulations.md](references/simulations.md)). With a GPU the 54.5 s robot film took about 100 s in three parts on a laptop. First capture a draft (`--size 960x540 --fps 30`), show it to the user, and tell them the estimate for the final: the capture prints its pace.
+
 ## Defaults of this style
 
 | | |

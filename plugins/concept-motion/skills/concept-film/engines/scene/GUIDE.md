@@ -6,6 +6,24 @@ The plan, the words on screen and the hand-over are the same for every style and
 
 `$S` below is the folder this file is in. Needs Node 22.19 or newer, Python 3 and FFmpeg. The first run downloads about 320 MB (the CLI and its Chrome); after that a film renders offline.
 
+## How long it takes
+
+Every frame of the final is the average of 24 pictures. A GPU draws them quickly; without one Chrome draws them on the processor. Laptops and desktops have a GPU, a server mostly has none (`nvidia-smi` fails).
+
+| A film of 60 s, 30 fps | Without a GPU: measured on a shared server with 64 cores |
+|---|---|
+| `check` (4 exposures) | 6 to 7 min |
+| `check --exposures final` (24) | 47 min |
+| draft: 15 fps, 4 exposures | 5 min |
+| final: 30 fps, 24 exposures | 57 min |
+
+With a GPU all of this is many times faster. That is an estimate: it has not been measured, so take the time of the draft on the computer you work on.
+
+- **Before the final, tell the user how long it will take.** It draws twelve times as much as the draft (twice the frames, six times the exposures), so the time of the draft times 12 is the estimate: here 4.6 min of draft and 57 min for the final. That was one film. Fewer cores take longer.
+- **Waiting.** Without a GPU raise the limits when a page is slow to start: `--timeout 170000` for `check` and `snapshot`, `--player-ready-timeout 180000` for `render`.
+- **In the background.** A render stops with the shell that started it, also with `nohup` or `&`. Add `--background` to `render`: it returns at once and says where its output goes. When the file is complete run `node tools/hf.mjs tag renders/<film>.mp4`, which corrects its colour entry. A tool that keeps the shell open for you needs neither.
+- More `--workers` than it picks by itself do not help, and fewer exposures for the final are a loss of quality: neither is a way to save time. Fixing everything in the draft is.
+
 ## Defaults of this style
 
 | | |
@@ -27,8 +45,8 @@ The plan, the words on screen and the hand-over are the same for every style and
 3. **Parts.** Read the starter's `assets/world.js`, `assets/times.js` and `compositions/`, then replace its subject with yours. Build the parts, take one still at full size, and go on when each part reads as what it is ([references/stage.md](references/stage.md)).
 4. **Steps.** Whatever follows rules is simulated once at load; `pose(t)` only reads the result. One scene file per step: the technical term as the small line, a short sentence that says what it does as the large line. A label sits on its part, and what passes between two parts is named.
 5. **Sound.** `cues.py`, on the same moments as the picture ([references/sound.md](references/sound.md)).
-6. **Check and look.** `check` until it is clean, then open the stills and hold them against the plan ([references/review.md](references/review.md)).
-7. **Render.** A cheap draft for timing, then the final. Check the finished file itself.
+6. **Check and look.** `check` until it is clean (it draws 4 exposures; what that can miss and when to use `--exposures final` is in [references/cli.md](references/cli.md)), then open the stills and hold them against the plan ([references/review.md](references/review.md)).
+7. **Render.** The draft first: look at it, show it to the user with the estimate for the final, then start the final ("Draft first, then the final" in [SKILL.md](../../SKILL.md)). Check the finished file itself.
 
 ```bash
 cd <dir>

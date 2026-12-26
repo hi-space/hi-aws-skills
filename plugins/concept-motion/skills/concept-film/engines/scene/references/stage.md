@@ -56,7 +56,7 @@ The font is in the page before the world is built, so nothing has to wait for it
 | 24 (default) | stills for review and the final film |
 | 48 | when a fast part still shows separate ghosts |
 
-Set it for one command with `--variables '{"samples":4}'` (`render`), or change the default in `index.html`. Time grows in proportion. If a frame is slow, first look for a shape with far too many triangles and for hundreds of separate meshes that `merge` or `Copies` could join.
+Set it for one command with `--exposures 4` (`check`, `snapshot`) or `--variables '{"samples":4}'` (`render`), or change the default in `index.html`. `check` uses 4 by itself. Time grows in proportion. If a frame is slow, first look for a shape with far too many triangles and for hundreds of separate meshes that `merge` or `Copies` could join.
 
 ## Two places in one film
 
@@ -80,7 +80,7 @@ During a render `Date.now()` and `performance.now()` return the current seek tim
 
 - Take one moment, an earlier one, then the first again in one run: `node tools/hf.mjs snapshot --at 4,0,4 --no-end`. The two stills at 4 s must be the same file, byte for byte. If not, something in `pose` remembers the last call.
 - A thrown error in `pose` or a missing anchor shows up in `check` under runtime errors.
-- Without a hardware GPU Chrome draws WebGL in software, many times slower. Work with 2–4 samples there and raise the wait (`--timeout 170000` for `check` and `snapshot`, `--player-ready-timeout 180000` for `render`).
+- Without a hardware GPU Chrome draws WebGL in software, many times slower. `GUIDE.md` has the times. Work with 2–4 samples there and raise the wait (`--timeout 170000` for `check` and `snapshot`, `--player-ready-timeout 180000` for `render`).
 
 ## Another three.js addon
 

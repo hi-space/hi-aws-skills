@@ -3,13 +3,16 @@
 //
 //   node tools/hf.mjs <command> [arguments]
 //
+// `check` draws 4 exposures per frame instead of the film's own number, which is many times faster without a GPU and
+// measures the same words. `--exposures final` checks the film as it is; `check` and `snapshot` take any number.
+//
 // Usage data, update checks and skill checks are switched off, and only the commands below run.
 // Anything that uploads, signs in, sends feedback, talks to an outside service or starts a preview
 // server is refused here, before npx is started. Node standard library only.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const CLI = "hyperframes@0.10.70";
@@ -27,6 +30,7 @@ export const ALLOWED = {
   info: "project summary",
   doctor: "check Node, FFmpeg, Chrome and memory",
   browser: "'ensure' downloads the pinned Chrome, 'path' prints where it is",
+  tag: "correct the colour entry of an mp4 that a render with --background has written",
 };
 
 const SENDS = "it sends the film or data about it to an outside service";
@@ -110,6 +114,70 @@ export function refusal(args) {
   return null;
 }
 
+const CHECK_EXPOSURES = 4;
+// The declaration of the variable in index.html, up to the number; its quotes may be written as &quot;.
+const SAMPLES = /((?:"|&quot;)id(?:"|&quot;)\s*:\s*(?:"|&quot;)samples(?:"|&quot;)[^{}]*?(?:"|&quot;)default(?:"|&quot;)\s*:\s*)(\d+)/;
+const OUTPUT = /^(\.hyperframes|node_modules|renders|__pycache__|\.git)$/;
+
+/** Makes `to` hold what `from` holds. Files are hard links, so this costs no space; what is already the same is left alone. */
+function mirror(from, to, keep = []) {
+  mkdirSync(to, { recursive: true });
+  const names = readdirSync(from).filter((name) => !OUTPUT.test(name) && !keep.includes(name));
+  for (const old of readdirSync(to)) if (old !== ".hyperframes" && !keep.includes(old) && !names.includes(old)) rmSync(join(to, old), { recursive: true });
+  for (const name of names) {
+    const [source, target] = [join(from, name), join(to, name)];
+    const now = statSync(source);
+    const there = statSync(target, { throwIfNoEntry: false });
+    if (now.isDirectory()) {
+      if (there && !there.isDirectory()) rmSync(target);
+      mirror(source, target);
+      continue;
+    }
+    if (there && (there.ino === now.ino && there.dev === now.dev || there.size === now.size && Math.abs(there.mtimeMs - now.mtimeMs) < 2)) continue;
+    rmSync(target, { recursive: true, force: true });
+    try {
+      linkSync(realpathSync(source), target);
+    } catch {
+      copyFileSync(source, target); // a disk without hard links
+      utimesSync(target, now.atime, now.mtime);
+    }
+  }
+}
+
+/**
+ * Takes `--exposures` out of a command line. `check` and `snapshot` of the CLI always use the number in index.html, so
+ * for another one they get a copy of the film in .hyperframes/light that differs in this number alone.
+ */
+export function withExposures(args, cwd = process.cwd()) {
+  const at = args.findIndex((arg) => /^--exposures(=|$)/.test(arg));
+  const asked = at < 0 ? null : args[at].includes("=") ? args[at].slice(args[at].indexOf("=") + 1) : (args[at + 1] ?? "");
+  const rest = at < 0 ? args : args.toSpliced(at, args[at].includes("=") ? 1 : 2);
+  const [command, ...options] = rest;
+  if (asked !== null && command !== "check" && command !== "snapshot")
+    return { error: `'${command}' has no --exposures. For a render write --variables '{"samples":4}'.` };
+  if (asked !== null && asked !== "final" && !(/^\d+$/.test(asked) && Number(asked) >= 1 && Number(asked) <= 128))
+    return { error: "--exposures takes a number from 1 to 128, or final for the number the film is rendered with." };
+  if (asked === "final" || (asked === null && command !== "check") || options.includes("--help")) return { args: rest };
+
+  const named = options.findIndex((arg) => !arg.startsWith("-") && existsSync(join(resolve(cwd, arg), "index.html")));
+  const film = named < 0 ? cwd : resolve(cwd, options[named]);
+  const page = existsSync(join(film, "index.html")) ? readFileSync(join(film, "index.html"), "utf8") : "";
+  const own = Number(page.match(SAMPLES)?.[2]);
+  const wanted = asked === null ? CHECK_EXPOSURES : Number(asked);
+  if (!own || own === wanted || (asked === null && own < wanted)) return { args: rest }; // no such variable, or nothing to gain
+  const light = join(film, ".hyperframes", "light");
+  mirror(film, light, ["index.html"]);
+  const changed = page.replace(SAMPLES, `$1${wanted}`);
+  const target = join(light, "index.html");
+  if (!existsSync(target) || readFileSync(target, "utf8") !== changed) writeFileSync(target, changed);
+  if (named >= 0) options.splice(named, 1);
+  return {
+    args: [command, light, ...options],
+    note: `${command} with ${wanted} exposures per frame, the film has ${own}. Same words, places and times, rougher shadows and edges. ` +
+      `As the film is rendered: --exposures final`,
+  };
+}
+
 /** The process to start. npx runs in the home folder, so no file of the film can choose the CLI. */
 export function invocation(args, { node, cwd = process.cwd(), env = process.env, home = homedir() }) {
   const bin = dirname(node);
@@ -142,18 +210,22 @@ function filmOf(args) {
  */
 function tagCurve(file) {
   const about = ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,color_transfer", "-of", "csv=p=0"];
-  if (spawnSync("ffprobe", [...about, file], { encoding: "utf8" }).stdout?.trim() !== "h264,bt709") return; // HDR, or right already
+  if (spawnSync("ffprobe", [...about, file], { encoding: "utf8" }).stdout?.trim() !== "h264,bt709") return true; // HDR, or right already
   const part = `${file}.part.mp4`;
   const tag = ["-bsf:v", "h264_metadata=transfer_characteristics=13", "-color_trc", "iec61966-2-1"];
   const done = spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", file, "-map", "0", "-c", "copy", ...tag, "-movflags", "+faststart", part], { encoding: "utf8" });
-  if (done.status === 0) return renameSync(part, file);
+  if (done.status === 0) {
+    renameSync(part, file);
+    return true;
+  }
   rmSync(part, { force: true });
   console.error(`hf: the film is complete, but its colour tag could not be corrected: ${done.stderr || done.error?.message}`);
+  return false;
 }
 
 function usage() {
   const rows = Object.entries(ALLOWED).map(([name, what]) => `  ${name.padEnd(13)} ${what}`);
-  return [`Usage: node tools/hf.mjs <command> [arguments]   (${CLI})`, "", ...rows, "", "Add --help to a command for its flags."].join("\n");
+  return [`Usage: node tools/hf.mjs <command> [arguments]   (${CLI})`, "", ...rows, "", "Add --help to a command for its flags. `check` and `snapshot` also take --exposures <number|final>."].join("\n");
 }
 
 export function main(args = process.argv.slice(2)) {
@@ -166,6 +238,13 @@ export function main(args = process.argv.slice(2)) {
     console.error(`hf: ${reason}`);
     return 2;
   }
+  if (args[0] === "tag") { // done here, the CLI has no such command
+    if (args.length !== 2 || !existsSync(args[1])) {
+      console.error("hf: tag needs one mp4 that exists");
+      return 2;
+    }
+    return tagCurve(args[1]) ? 0 : 1;
+  }
   const node = pickNode();
   if (!node) {
     console.error(
@@ -174,7 +253,13 @@ export function main(args = process.argv.slice(2)) {
     );
     return 1;
   }
-  const run = invocation(args, { node });
+  const light = withExposures(args);
+  if (light.error) {
+    console.error(`hf: ${light.error}`);
+    return 2;
+  }
+  if (light.note) console.error(`hf: ${light.note}`);
+  const run = invocation(light.args, { node });
   const result = spawnSync(run.command, run.args, { cwd: run.cwd, env: run.env, stdio: "inherit", windowsHide: true });
   if (result.error) {
     console.error(`hf: could not start npx: ${result.error.message}`);

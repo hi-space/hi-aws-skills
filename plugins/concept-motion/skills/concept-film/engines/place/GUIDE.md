@@ -6,6 +6,8 @@ The plan, the words on screen and the hand-over are the same for every style and
 
 `$S` below is the folder this file is in. Needs Node 20 or newer, Python 3 with numpy, scipy and Pillow, ffmpeg, and Chrome, Chromium, Brave or Edge. `new-film.mjs` says what is missing.
 
+**How long it takes.** Stills and the text check take seconds, also without a GPU: the check of a 22 s film took 11 s on a shared server. The final build draws about two frames a second there (measured on 3 s of the valve film), so 45 s of film at 30 fps is an estimate of 12 min; with a GPU it is faster, not measured here. First build the draft (`--scale 0.5`), show it to the user, and tell them the estimate for the final: the build prints how much time is left.
+
 ## Defaults of this style
 
 | | |

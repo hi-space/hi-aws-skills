@@ -302,3 +302,130 @@ def test_the_sound_engine_writes_a_finished_wav(tmp_path):
     with wave.open(str(tmp_path / "assets/audio/mix.wav")) as sound:
         assert (sound.getnchannels(), sound.getframerate(), sound.getnframes()) == (2, 48000, 48000)
         assert any(sound.readframes(48000))
+
+
+# ---------------------------------------------------------------- how many exposures a check draws
+RUN = """
+import child from "node:child_process";
+import {{ syncBuiltinESMExports }} from "node:module";
+const started = [];
+child.spawnSync = (command, args, options) => (started.push({{ args: args.slice(args.findIndex((a) => String(a).startsWith("hyperframes@")) + 1), film: options.env.HYPERFRAMES_PLUGIN_CWD }}), {{ status: 0 }});
+syncBuiltinESMExports();
+const {{ main, pickNode }} = await import({hf});
+console.log(JSON.stringify(pickNode() ? {{ codes: JSON.parse(process.argv[1]).map((args) => main(args)), started }} : null));
+"""
+
+
+@pytest.fixture
+def film(tmp_path):
+    made = tmp_path / "a film"
+    assert node(SKILL / "scripts/new-film.mjs", made, "--no-install").returncode == 0
+    (made / "renders").mkdir()
+    (made / "renders/old.mp4").write_text("x")
+    return made
+
+
+def commands(film, *lines):
+    done = node("--input-type=module", "-e", RUN.format(hf=json.dumps((film / "tools/hf.mjs").as_uri())), json.dumps(lines), cwd=film)
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    if result is None:
+        pytest.skip("needs Node 22.19 or newer")
+    return result["codes"], result["started"], done.stderr
+
+
+def exposures(page):
+    return int(re.search(r'"id":\s*"samples"[^}]*?"default":\s*(\d+)', read(page))[1])
+
+
+@needs_node
+def test_a_check_draws_few_exposures_and_leaves_the_film_alone(film):
+    before = {f: f.read_bytes() for f in film.rglob("*") if f.is_file()}
+    codes, started, said = commands(film, ["check", "--json", "--at", "1.5"])
+    assert codes == [0] and "4 exposures" in said and "--exposures final" in said
+    [run] = started
+    assert run["args"][0] == "check" and run["args"][2:] == ["--json", "--at", "1.5"]
+    light = Path(run["args"][1])
+    assert light.is_relative_to(film / ".hyperframes") and exposures(light / "index.html") == 4 and exposures(film / "index.html") == 24
+    assert {f: f.read_bytes() for f in before} == before, "the film itself is as it was"
+    for f in before:                                    # everything else is the film's own file, not a second one
+        inside = light / f.relative_to(film)
+        assert not inside.exists() if "renders" in f.parts else f.name == "index.html" or inside.samefile(f), f
+
+
+@needs_node
+def test_the_next_check_sees_what_changed(film):
+    light = Path(commands(film, ["check"])[1][0]["args"][1])
+    (film / "compositions/works.html").unlink()
+    fresh = film / "assets/times.new"
+    fresh.write_text("export default {\"duration\": 10};")
+    fresh.replace(film / "assets/times.js")             # the way many editors save
+    page = read(film / "index.html").replace("</body>", "<!-- new --></body>")
+    (film / "index.html").write_text(page)
+    (light / ".hyperframes").mkdir()
+    (light / ".hyperframes/report.json").write_text("{}")
+    commands(film, ["check"])
+    assert not (light / "compositions/works.html").exists() and read(light / "assets/times.js") == read(film / "assets/times.js")
+    assert "<!-- new -->" in read(light / "index.html") and exposures(light / "index.html") == 4
+    assert (light / ".hyperframes/report.json").exists(), "stored reports stay, so an unchanged film is not checked twice"
+
+
+@needs_node
+def test_the_final_exposures_and_any_number_can_be_asked_for(film):
+    lines = [["check", "--exposures", "final"], ["check", "--exposures=8"], ["snapshot", "--review"], ["snapshot", "--exposures", "2", "--at", "3"], ["check", "--exposures", "24"]]
+    codes, started, _ = commands(film, *lines)
+    assert codes == [0] * 5
+    whole = [run["args"] for run in (started[0], started[2], started[4])]
+    assert whole == [["check"], ["snapshot", "--review"], ["check"]], "the final number needs no copy; stills are drawn as the film is"
+    assert "--exposures" not in str(started) and started[3]["args"][2:] == ["--at", "3"]
+    assert exposures(Path(started[3]["args"][1]) / "index.html") == 2
+
+
+@needs_node
+def test_wrong_exposures_start_nothing(film):
+    codes, started, said = commands(film, ["check", "--exposures", "few"], ["check", "--exposures"], ["check", "--exposures", "0"], ["render", "--exposures", "4"])
+    assert codes == [2] * 4 and not started and "--variables" in said
+
+
+@needs_node
+def test_a_film_without_exposures_is_checked_as_it_is(film):
+    page = film / "index.html"
+    page.write_text(re.sub(r"data-composition-variables='[^']*'", "", read(page)))
+    codes, started, _ = commands(film, ["check"])
+    assert codes == [0] and started[0]["args"] == ["check"]
+
+
+@needs_node
+def test_another_folder_can_be_named(film, tmp_path):
+    done = node("--input-type=module", "-e", RUN.format(hf=json.dumps((SKILL / "scripts/hf.mjs").as_uri())), json.dumps([["check", film.name, "--json"]]), cwd=tmp_path)
+    result = json.loads(done.stdout)
+    if result:
+        args = result["started"][0]["args"]
+        assert Path(args[1]).is_relative_to(film) and args[2:] == ["--json"]
+
+
+def test_the_guides_say_how_long_it_takes():
+    """Without a GPU a final render of a minute takes the better part of an hour; whoever starts it has to know before."""
+    guide = read(SKILL / "GUIDE.md")
+    top = guide[:guide.index("## What this style adds to the plan")]
+    for word in ("GPU", "--timeout", "--background", "estimate", "--exposures"):
+        assert word in top, word
+    skill = read(WHOLE / "SKILL.md")
+    assert skill.index("draft") < skill.index("how long the final") < skill.index("## Hand over")
+    cli = read(SKILL / "references/cli.md")
+    assert "--exposures final" in cli and "can miss" in cli
+
+
+@needs_node
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg")
+def test_a_film_from_the_background_gets_its_colour_entry(tmp_path):
+    """A render with --background ends after the wrapper, so the entry is corrected by a command of its own."""
+    film = tmp_path / "film.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:d=1:r=10", "-vf",
+                    "format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709", "-c:v", "libx264", str(film)], check=True)
+    for _ in range(2):                                  # a second time does no harm
+        done = node(SKILL / "scripts/hf.mjs", "tag", film)
+        assert done.returncode == 0, done.stderr
+    curve = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=color_transfer", "-of", "csv=p=0", str(film)], capture_output=True, text=True).stdout.strip()
+    assert curve == "iec61966-2-1"
+    assert node(SKILL / "scripts/hf.mjs", "tag", tmp_path / "none.mp4").returncode == 2 and node(SKILL / "scripts/hf.mjs", "tag").returncode == 2

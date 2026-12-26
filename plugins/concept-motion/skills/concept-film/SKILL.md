@@ -69,6 +69,14 @@ They say literally what happens, in the terms of the field.
 
 A sentence is right when it could stand in the documentation of the system as it is: no metaphor, nothing likened to something else (a contrast of two real states is fine), nothing that sounds translated (에 의해, 을 통해, A가 아니라 B), and the name of a thing instead of 이것 or 여기. Write "LLM은 이전 대화를 저장하지 않습니다" for "LLM은 지난 대화를 기억하지 못해요", and "의미가 비슷하면 벡터 간 거리가 가깝습니다" for "뜻이 가까우면 지도에서 가까이 있어요". The technical term stays on screen and is explained; it is not swapped for a vaguer word.
 
+## Draft first, then the final
+
+Every guide ends in two renders. Between them stands a word to the user:
+
+1. Render the draft, look at it yourself, and give the user its path. Correct what is wrong now: a change after the final costs the whole time again.
+2. Say how long the final will take on this computer, worked out from the draft as the guide tells, and call it an estimate. Without a GPU a minute of film can take the better part of an hour.
+3. Start the final in the background and go on without waiting for an answer, unless the user wants to see the draft first or the estimate is over half an hour and somebody is there to answer.
+
 ## A film that exists
 
 A film folder is complete in itself: it holds its engine, font and sound, and is changed and rendered with its own files, never with those of this skill. That includes folders made by `scene-film`, `sim-film` or `explainer-film`, the three skills this one replaces. Tell the engine from the folder:
@@ -79,7 +87,7 @@ A film folder is complete in itself: it holds its engine, font and sound, and is
 | `sims/capture.mjs` | [sim](engines/sim/GUIDE.md) | `sims/<film>/plan.md` |
 | `core/build-film.mjs` and `film/` | [place](engines/place/GUIDE.md) | `film/plan.md` |
 
-Read the plan and the commands of that guide, change only what was asked, look at stills of the change, run the checks, render again. Update the plan when the explanation changed. When packages are missing (`node_modules/`, or `assets/vendor/` in a scene film), the guide's `new-film.mjs` prints the install line; run that line in the folder. Do not copy newer engine files over an old film: the picture may change.
+Read the plan and the commands of that guide, change only what was asked, look at stills of the change, run the checks, render again. Update the plan when the explanation changed. When packages are missing (`node_modules/`, or `assets/vendor/` in a scene film), the guide's `new-film.mjs` prints the install line; run that line in the folder. Do not copy newer engine files over an old film: the picture may change. One file is an exception, `tools/hf.mjs` of a scene film: it only starts commands, and the one in [engines/scene/scripts/](engines/scene/scripts/hf.mjs) checks many times faster.
 
 ## Hand over
 

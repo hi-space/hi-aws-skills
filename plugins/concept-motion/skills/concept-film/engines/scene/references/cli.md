@@ -11,7 +11,8 @@ The first run downloads the CLI (about 120 MB, npm's cache) and Chrome for rende
 ## check: the gate before every render
 
 ```bash
-node tools/hf.mjs check                    # errors, warnings, a stored report
+node tools/hf.mjs check                    # errors, warnings, a stored report; draws 4 exposures per frame
+node tools/hf.mjs check --exposures final  # the same with the exposures the film is rendered with, 24: many times slower without a GPU
 node tools/hf.mjs check --json             # {ok, browserSkipped, lint, runtime, layout, motion, contrast, craft, audio}
 node tools/hf.mjs check --at 1.5,4,7.25    # also at these seconds
 node tools/hf.mjs check --at-transitions   # also at every start and end of a tween
@@ -19,6 +20,8 @@ node tools/hf.mjs check --range 4,9        # only this stretch, while working on
 node tools/hf.mjs check --snapshots        # save pictures of what it saw
 ```
 
+- **4 exposures instead of 24.** The check measures HTML text, times and sound, which are the same with any number. So the wrapper gives the CLI a copy of the film in `.hyperframes/light/` (hard links, no space) in which only that number differs, and the report lies in there too. `index.html` stays as it is; findings name the same files and lines.
+- **What 4 exposures can miss**: everything that depends on how fine the picture is. Contrast of a caption is measured against the pixels behind it, and a shadow edge, a fast part or a bright spot right behind the letters is rougher with 4, so a value close to the limit can fall on the other side. Ghosts of fast parts and stepped shadows are not a finding of any check: look at stills, which `snapshot` draws with the film's own number. An error that only comes when a frame takes very long, a timeout, does not show either. Use `--exposures final` when a caption stands on a busy or moving background and its contrast is close, or after a change to `stage.js`; with `--range 4,9` it looks at one stretch only.
 - It exits non-zero on errors; `--strict` also on warnings. Write the sound first, or it reports `audio_src_not_found`.
 - `browserSkipped: true` means the browser part never ran: its empty sections are not a pass. `--range` leaves out the craft checks (`craft.enabled: false`) and still says `ok`, so run the whole `check` before a render.
 - It measures HTML text, not words painted on 3D parts (`review.md`).
@@ -38,7 +41,7 @@ node tools/hf.mjs snapshot --zoom '#tag-queue'         # a sharp crop
 node tools/hf.mjs snapshot --at 3,9 --against ref.mp4  # beside a reference film
 ```
 
-It prints the folder (`.hyperframes/artifacts/snapshots/<id>/`) with every still and a `contact-sheet` that joins them; `--json` lists the files. Open them. It has no `--variables`: stills always use the exposures set in `index.html`. One set takes 5 to 40 MB, so delete old `<id>` folders now and then.
+It prints the folder (`.hyperframes/artifacts/snapshots/<id>/`) with every still and a `contact-sheet` that joins them; `--json` lists the files. Open them. Stills are for judging the picture, so they use the exposures set in `index.html`; `--exposures 4` draws quick ones for framing and timing. One set takes 5 to 40 MB, so delete old `<id>` folders now and then.
 
 ## render: the file
 
@@ -49,8 +52,9 @@ node tools/hf.mjs render --quality delivery -o renders/<film>.mp4    # the final
 ```
 
 - `draft` for timing, `looks` (the default) for a first real encode, `delivery` for the final.
-- 30 fps unless `--fps` or the root's `data-fps` says otherwise. `--workers auto` picks the number of Chrome processes; lower it when memory is short or something else is running.
+- 30 fps unless `--fps` or the root's `data-fps` says otherwise. `--workers auto` picks the number of Chrome processes; lower it when memory is short or something else is running. More than it picks for a whole film does not help: on 64 cores without a GPU 5, 10 and 16 workers took 131, 123 and 132 s for the same 45 frames, and the files were the same. For a short stretch (`--start`, `--end`) it picks one worker, 350 s for those frames: write `--workers 5` there.
 - Renders of one user wait for each other. That is not a hang.
+- `--background` returns in a few seconds, prints the process id and where the output goes, and the render goes on when the shell ends. `nohup` or `&` alone does not do that: the render stops with the shell that started it. When it has ended, run `node tools/hf.mjs tag renders/<film>.mp4`: the wrapper corrects the colour entry of a render it waits for, and it is gone by then.
 - There is no output size below 1080p; save time with `--fps`, `samples` and `--start`/`--end`.
 - `--format webm`, `mov`, `gif` and `png-sequence` exist; `--resolution 4k` enlarges.
 
