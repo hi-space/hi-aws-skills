@@ -107,7 +107,7 @@ Read ${SKILL_DIR}/references/canvas-formats.md
 ⛔ **GATE — final confirmation → Design Spec → optional refine → lock**
 
 1. Read `${SKILL_DIR}/templates/design_spec_reference.md` and write `design_spec.md` §§I–X once at the confirmed `design_spec_depth` from retained confirmation and sources ([`strategist.md`](../references/strategist.md) §§1, 6.2). Never reopen `result.json`.
-   - If §VI uses bundled icons, search concepts first via `icon_sync.py search <term> --library <lib>` (`plan-core.md` §6.3), then sync the curated pool in one batch with `python3 ${SKILL_DIR}/scripts/icon_sync.py <project_path> <lib/name> [...]`. Retry misses via `icon_sync.py search` within the chosen library until clean.
+   - If §VI uses bundled icons, search concepts first via `icon_sync.py search <term> --library <lib>` (`plan-core.md` §6.3), then sync the curated pool in one batch with `python3 ${SKILL_DIR}/scripts/icon_sync.py <project_path> <lib/name> [...]`. Retry misses via `icon_sync.py search` within the chosen library until clean. For a needed concept with no fitting icon, read `${SKILL_DIR}/references/custom-icons.md` and draw it with `icon_draw.py`.
 2. Audit field by field against retained confirmation (**Gate 1**).
 3. If `refine_spec: true`, run [`refine-spec`](stages/refine-spec.md) and wait for explicit chat approval before locking.
 4. Read `${SKILL_DIR}/templates/spec_lock_reference.md`, write `spec_lock.md` once from the approved Design Spec + context, verify lock fidelity (**Gate 2**), and run `python3 ${SKILL_DIR}/scripts/project_manager.py validate <project_path>`.

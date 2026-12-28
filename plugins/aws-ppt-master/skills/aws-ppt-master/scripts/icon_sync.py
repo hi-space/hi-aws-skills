@@ -363,6 +363,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 f'     ✗ {m}   (search: python3 scripts/icon_sync.py search <keyword> --library {lib})',
                 file=sys.stderr,
             )
+        print("     No fitting icon after searching? See references/custom-icons.md.", file=sys.stderr)
         return 1
 
     return 0

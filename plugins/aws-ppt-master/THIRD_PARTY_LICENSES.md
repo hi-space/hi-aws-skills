@@ -8,6 +8,10 @@
 - https://github.com/jesamkim/oh-my-skills/tree/main/my-skills/myslide — MIT License, Copyright (c) 2026 Jesam Kim.
 - Ported: `scripts/pptx_qa_check.py` (from `qa_validate.py`), its tests, `references/copy-voice.md`, and the 304 SVG files under `templates/icons/aws/`.
 
+## generate-icons (sergiobanhos/generate-icons)
+- https://github.com/sergiobanhos/generate-icons — MIT License, Copyright (c) 2026 Sergio Banhos.
+- `scripts/icon_draw.py` and `references/custom-icons.md` follow its method (icons as JSON shapes without colours, live-area validation, small-size legibility rules, official files for third-party marks). The code and text were written for this plugin; no icons or source files are included.
+
 ## AWS Architecture Icons
 - `templates/icons/aws/` contains AWS service and Amazon Bedrock AgentCore icons derived from the AWS Architecture Icons (https://aws.amazon.com/architecture/icons/). AWS trademarks are the property of Amazon.com, Inc. or its affiliates and are used here only to represent the named services, subject to the AWS Trademark Guidelines.
 

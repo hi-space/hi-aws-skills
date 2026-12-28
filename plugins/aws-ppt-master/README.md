@@ -11,7 +11,7 @@ Markdown·문서·URL·주제에서 **네이티브로 편집 가능한 PPTX**(�
 | 나레이션·TTS·영상 | 제외 |
 | 스톡 이미지 검색·워터마크 제거 | 제외 |
 | QA | `scripts/pptx_qa_check.py`: 슬라이드 경계, 본문 15pt 하한, 이미지 비율, 커넥터, 한국어·영어 카피 보이스(em dash, 메타 라벨, 수동태, 은유, 평가어, 번역투, 단조 어미; 발표자 노트까지 검사) |
-| 아이콘 | `templates/icons/aws/` AWS 서비스 마크 304개 (AgentCore 변형 포함) |
+| 아이콘 | `templates/icons/aws/` AWS 서비스 마크 304개 (AgentCore 변형 포함). 라이브러리에 없는 개념은 `scripts/icon_draw.py` 로 덱이 쓰는 라이브러리와 같은 스타일로 직접 그린다(AWS 마크와 회사 로고 제외, `references/custom-icons.md`) |
 | 무결성 게이트·스폰서 자료 | 제거 (원저작자 고지는 LICENSE, THIRD_PARTY_LICENSES.md) |
 
 ## 설치

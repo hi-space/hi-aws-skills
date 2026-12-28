@@ -22,6 +22,7 @@ python3 skills/aws-ppt-master/scripts/icon_sync.py <project_path> tabler-outline
 ```
 
 Missing names or mixing the four stylistic libraries exit non-zero (`simple-icons` and `aws` may coexist).
+- **Drawn icons**: when the chosen library has no picture for a needed concept, draw one in its style with `icon_draw.py` ([custom-icons.md](../../references/custom-icons.md)); never for AWS or brand marks.
 - **Custom icons**: place `.svg` files in `<project>/icons/<lib>/` (e.g. `custom/`) and use `data-icon="<lib>/<name>"`. Add `data-icon-style="preserve-color"` on multi-color SVGs so `<use fill>` does not recolor them; size `<use>` to match its viewBox aspect ratio and keep `clip-path` off its groups.
 - **Imported vectors**: `create-template` reserves `icons/imported/` (`data-icon="imported/<name>"`); never duplicate under `templates/`.
 
@@ -46,5 +47,5 @@ python3 skills/aws-ppt-master/scripts/icon_sync.py search idea --library tabler-
 python3 skills/aws-ppt-master/scripts/icon_sync.py search github --library simple-icons
 ```
 
-- **Hard rule — prefer drawable objects when keywords miss**: try concrete object nouns as search examples (for instance `bulb`, `target`, `alert`, `chart`), while `tabler-outline` / `tabler-filled` also match upstream Tabler concept `tags` (such as `idea` or `growth`, though tag coverage differs between outline and filled sets). Basenames are library-specific (`alert-*` in tabler vs `warning-*` in phosphor; `arrow-trend-*` in chunk vs `trending-*` in tabler). Never load a full index or switch stylistic libraries on a miss; re-pick inside the chosen library or let another carrier carry the concept.
+- **Hard rule — prefer drawable objects when keywords miss**: try concrete object nouns as search examples (for instance `bulb`, `target`, `alert`, `chart`), while `tabler-outline` / `tabler-filled` also match upstream Tabler concept `tags` (such as `idea` or `growth`, though tag coverage differs between outline and filled sets). Basenames are library-specific (`alert-*` in tabler vs `warning-*` in phosphor; `arrow-trend-*` in chunk vs `trending-*` in tabler). Never load a full index or switch stylistic libraries on a miss; re-pick inside the chosen library, let another carrier carry the concept, or, for a concept that needs its own picture, draw it ([custom-icons.md](../../references/custom-icons.md)).
 - **No default library**: pick from the deck's visual weight. **At most one primary stylistic library per selection** (this governs catalog selection, not combining existing project files under `icons/`). **`simple-icons`** is solely for real company/product/service marks, never generic decoration.
