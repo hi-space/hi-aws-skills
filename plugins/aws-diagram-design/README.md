@@ -125,6 +125,7 @@ python3 $SKILL/scripts/pygen/build.py docs/diagrams --out docs/diagrams/out --pn
 | 리소스 | 내용 |
 |---|---|
 | [AWS Architecture Icons](https://aws.amazon.com/ko/architecture/icons/) | 공식 아이콘 패키지(릴리스 07312026) 812종 번들: 서비스 305, 리소스 466, 그룹 15, 카테고리 26. 변형/재채색 없이 원본 그대로 사용하며, 아키텍처 외 모든 다이어그램 타입에도 적용됩니다. 갤러리: `assets/aws-icons.html` |
+| 범용 아이콘 | Tabler 외곽선 아이콘 4,760종을 이름으로 검색해 사용하고, 어디에도 없는 사물은 같은 선 스타일로 직접 그림(`scripts/generic_icons.py`, `references/custom-icons.md`). AWS 아이콘과 회사 로고는 그리지 않음 |
 | 그룹 컨테이너 규약 | AWS Cloud, 계정, Region, VPC, 퍼블릭/프라이빗 서브넷, 보안 그룹 등의 공식 경계 색상/배지/점선 규칙 |
 | [Amazon Ember](https://developer.amazon.com/en-US/alexa/branding/echo-guidelines/identity-guidelines/typography) | 공식 배포 폰트 번들(woff2 + TTF). squid ink `#232F3E` + smile orange `#EC7211`/`#FF9900` 팔레트와 함께 AWS 브랜드 스킨을 구성 |
 

@@ -96,8 +96,9 @@ Every diagram is built the same way. Follow the steps in order; the numbers are 
 
 Icon names: `icon=` accepts an alias from `awsdiag.AWS` (`S3`, `EKS`, `SageMaker`, `User`, …), any file stem from
 `assets/aws-icons/INDEX.md` (`Amazon-Route-53`, `Res_Amazon-EC2_Instance_48`), or a generic monochrome name from
-`references/primitive-icons.md` (`robot`, `python`, `docker`, `kubernetes`, `file`). `python3 awsdiag.py` prints all
-three lists. An unknown name raises `KeyError` with the same hint. Paint order is fixed (zones → arrows → labels →
+`references/primitive-icons.md` (`robot`, `python`, `docker`, `kubernetes`, `file`), or any Tabler outline name (`mail`, `printer`; find one with
+`python3 <skill>/scripts/generic_icons.py search <word>`). `load_icons(path)` adds icons you drew
+([custom-icons.md](custom-icons.md)). `python3 awsdiag.py` prints the first three lists. An unknown name raises `KeyError` with the same hint. Paint order is fixed (zones → arrows → labels →
 nodes → overlay → legend), so spec statement order does not matter.
 
 ## Rules the library enforces, and what the spec still decides
@@ -129,6 +130,7 @@ export. Two families:
 | Arrow ends in empty space or starts inside a box | Endpoints were guessed; compute them from node geometry (step 5) |
 | AWS Cloud badge on a service box | `cloud` is the outer boundary only; a service or cluster is a `generic` zone with `icon=` or a node |
 | Korean renders as boxes | PNG shell loads Noto Sans KR from Google Fonts; offline, install NanumBarunGothic or Noto Sans KR |
+| `KeyError: unknown generic icon` | `generic_icons.py search <word>`; nothing fits: [custom-icons.md](custom-icons.md) |
 | `KeyError: unknown AWS icon` | Run `python3 awsdiag.py` for the alias list, or use a stem from `assets/aws-icons/INDEX.md` |
 | `TypeError` on `label(...)` | `anchor`, `size`, `color` are keyword-only: `label(x, y, "TEXT", anchor="start")` |
 | Two arrows merge into one stroke | Different `mid=` for each `elbow_*`, or fan the attach points along the edge |

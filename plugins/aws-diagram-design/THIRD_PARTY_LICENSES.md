@@ -54,7 +54,13 @@ reusing the fonts outside this skill.
 
 - **License:** MIT
 - **Upstream:** https://github.com/tabler/tabler-icons
-- **Used in:** stroked icons embedded in `skills/aws-diagram-design/references/primitive-icons.md` and `skills/aws-diagram-design/assets/icons.html` (categories: Compute, People, Network, Data, Kubernetes, Action, DevOps, plus the stroked Brand outlines for Docker, Terraform, AWS, Azure, GitHub).
+- **Used in:** stroked icons embedded in `skills/aws-diagram-design/references/primitive-icons.md` and `skills/aws-diagram-design/assets/icons.html` (categories: Compute, People, Network, Data, Kubernetes, Action, DevOps, plus the stroked Brand outlines for Docker, Terraform, AWS, Azure, GitHub), and 4,760 outline icons (v3.46.0, `brand-*` left out) packed unmodified in `skills/aws-diagram-design/assets/tabler-outline.json.gz` by `scripts/build_tabler_icons.py`.
+
+## generate-icons
+
+- **License:** MIT, Copyright (c) 2026 Sergio Banhos
+- **Upstream:** https://github.com/sergiobanhos/generate-icons
+- **Used in:** `path_points()` and `arc_points()` in `skills/aws-diagram-design/scripts/generic_icons.py`; the drawing method in `references/custom-icons.md` follows it.
 
 ## Simple Icons
 

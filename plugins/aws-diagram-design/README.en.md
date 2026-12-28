@@ -114,6 +114,7 @@ When redrawing you can pick the size (doc inline / wide / 16:9 slide / social ca
 | Resource | Details |
 |---|---|
 | [AWS Architecture Icons](https://aws.amazon.com/architecture/icons/) | Official icon package (release 07312026), 812 icons bundled: 305 service, 466 resource, 15 group, 26 category. Used unmodified and unrecolored, in every diagram type — not just architecture. Gallery: `assets/aws-icons.html` |
+| Generic icons | 4,760 Tabler outline icons by name, and a checked way to draw an object no catalogue has in the same line style (`scripts/generic_icons.py`, `references/custom-icons.md`). AWS and company marks are never drawn. |
 | Group container conventions | Official boundary colors, badges, and dash rules for AWS Cloud, accounts, Regions, VPCs, public/private subnets, security groups, and more |
 | [Amazon Ember](https://developer.amazon.com/en-US/alexa/branding/echo-guidelines/identity-guidelines/typography) | Officially distributed font bundle (woff2 + TTF), forming the AWS brand skin together with the squid ink `#232F3E` + smile orange `#EC7211`/`#FF9900` palette |
 

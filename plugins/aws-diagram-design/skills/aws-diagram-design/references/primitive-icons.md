@@ -8,6 +8,8 @@ A monochrome 24×24 icon library for IT/cloud diagrams. Each icon uses `currentC
 
 Find the icon by name (the `### name` headings below). Copy the fenced `<svg>` snippet into your diagram. Default size is 24×24; wrap in `<g transform="translate(x,y) scale(s)">` to position and resize. Set `color`, `fill`, or `stroke` on the parent group/SVG to control color.
 
+**Not listed here?** `python3 <skill>/scripts/generic_icons.py search <word>` finds 4,760 more icons in the same style, and [custom-icons.md](custom-icons.md) covers drawing one that no catalogue has.
+
 Generic icons are stroked (1.5px, hairline, like the rest of the skill); brand silhouettes are filled. Don't mix the two styles in the same diagram unnecessarily.
 
 ## Compute

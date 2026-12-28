@@ -26,9 +26,9 @@ import html, os, pathlib, re, sys
 SKILL = pathlib.Path(os.environ.get("AWS_DIAGRAM_SKILL_DIR") or pathlib.Path(__file__).resolve().parents[2])
 ICONS = SKILL / "assets/aws-icons"
 FONTS = SKILL / "assets/fonts/woff2"
-GENERIC_MD = SKILL / "references/primitive-icons.md"
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # <skill>/scripts
+import generic_icons
 import finalize  # local() @font-face block shared with templates
 
 # ---- style-guide.md tokens (AWS skin) ---------------------------------------------------------
@@ -213,21 +213,17 @@ def group_badge(kind: str, x: float, y: float, size: int = 24) -> str:
     return f'<g transform="translate({x},{y}) scale({size / vb:.3f})" aria-hidden="true">{body}</g>'
 
 
-_generic: dict[str, str] = {}
+_drawn: dict[str, str] = {}
+
+
+def load_icons(path: str | pathlib.Path) -> None:
+    """Make icons drawn in a custom-icons.json usable by name in icon= (references/custom-icons.md)."""
+    _drawn.update(generic_icons.load(path))
 
 
 def generic_icon(name: str, x: float, y: float, size: int = 24, color: str = INK) -> str:
-    """Monochrome icon from references/primitive-icons.md (robot, python, docker, kubernetes, file, ...)."""
-    if not _generic:
-        txt = GENERIC_MD.read_text()
-        for m in re.finditer(r"^### (\S+)\n.*?```svg\n(.*?)\n```", txt, flags=re.S | re.M):
-            _generic[m.group(1)] = m.group(2)
-    if name not in _generic:
-        raise KeyError(f"unknown generic icon '{name}'. See references/primitive-icons.md headings")
-    svg = re.sub(r"<title>.*?</title>", "", _generic[name])
-    svg = svg.replace("<svg ", f'<svg x="{x}" y="{y}" style="color:{color}" ', 1)
-    svg = re.sub(r'width="24" height="24"', f'width="{size}" height="{size}"', svg, count=1)
-    return svg
+    """Monochrome icon: primitive-icons.md (robot, python, docker, ...), a drawn icon, or any Tabler outline name."""
+    return generic_icons.place(generic_icons.lookup(name, _drawn), x, y, size, color)
 
 
 def is_aws_icon(name: str) -> bool:
@@ -517,11 +513,11 @@ def T(lang: str, ko: str, en: str) -> str:
 
 
 if __name__ == "__main__":  # python3 awsdiag.py → catalogue of names a spec may use
-    generic_icon("user", 0, 0)
     print("node kinds :", " ".join(KIND))
     print("zone kinds :", " ".join(GROUP), "generic")
     print("arrow style:", " ".join(ARROW))
     print("legend keys (opt-in, only when the reader asks for a key): <node kind> | arrow | arrow:<style> | arrow-dashed | arrow:<style>-dashed | <icon name>")
     print("AWS aliases:", " ".join(sorted(AWS)))
-    print("generic icons:", " ".join(sorted(_generic)))
+    print("generic icons:", " ".join(sorted(generic_icons.catalogue())))
+    print("any Tabler outline icon by name: python3 ../generic_icons.py search <word>; none fits: references/custom-icons.md")
     print("any other AWS icon: file stem from assets/aws-icons/INDEX.md, e.g. Amazon-Route-53, Res_Amazon-EC2_Instance_48")
