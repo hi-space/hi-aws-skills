@@ -166,6 +166,7 @@ Read ${SKILL_DIR}/references/modes/<locked-id>.md          # preset or each mode
 Read ${SKILL_DIR}/references/visual-styles/<locked-id>.md  # preset or each visual_style_references id
 ```
 
+- **Drawn explanations**: when `visual_style_behavior` names `explain-by-drawing.md`, read `${SKILL_DIR}/references/explain-by-drawing.md` too and follow its render-and-look step while authoring.
 - **Context & roster discipline**: reuse retained spec/lock while context is intact; on fresh/compacted context reload once (`failure-recovery.md`). Re-read `spec_lock.md` once silently after P05, P10, P15, … when more pages follow. §IX is the exact ordered roster (count/order invariant without upstream repair within Stage-1 range). Trust latest `analysis/image_analysis.csv`.
 - **Calibration & Live Preview (Mandatory before P01)**:
   1. Run `python3 ${SKILL_DIR}/scripts/text_measure.py calibrate <project_path> --outline` (writes `validation/text_calibration.json`; estimate all later pages from this table — no per-page measuring, never trim copy to satisfy an estimate).

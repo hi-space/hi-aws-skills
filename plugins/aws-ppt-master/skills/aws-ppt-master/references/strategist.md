@@ -53,6 +53,7 @@ Stage 2 only; two independent layers (`mode` + `visual_style`).
 - **Real differentiation**: the three directions must differ meaningfully as designs across open components (not merely names or notes); fixed user/template truth stays repeated across all three.
 - **Layer 1 — Mode**: 🚧 GATE: `modes/_index.md` is the sole mode-basis authority (`pyramid` / `narrative` / `instructional` / `showcase` / `briefing` / `custom`). User outlines are References unless explicitly final; Beautify ([`beautify-pptx.md`](../workflows/profiles/beautify-pptx.md)) keeps 1:1 verbatim slides/order and redesigns only layout/hierarchy/rhythm/rendering.
 - **Layer 2 — Visual style**: 🚧 GATE: `visual-styles/_index.md` is the sole style-basis authority. Write `visual_style_behavior` positively as the concrete shape language, composition, density, whitespace, typography, and texture it *uses* — never generic filler ("modern/clean/minimal") or a list of avoidances (prohibitions belong only to explicit user/material constraints). Give each direction a localized `name` and 1–2 sentence `note` exposing no catalog IDs.
+- **Drawn explanations**: a direction built on [`explain-by-drawing.md`](./explain-by-drawing.md) (`plan-core.md` §4) names that file in `visual_style_behavior`, so the Executor reads it, including in a resumed session.
 - **Installed templates** — Apply [`strategist-template.md`](./strategist-template.md) to installed project-local workspaces only.
 
 ### e. Color Scheme Recommendation

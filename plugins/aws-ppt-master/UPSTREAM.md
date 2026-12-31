@@ -54,3 +54,11 @@ Fork-only, re-apply after any upstream rebase:
 
 - `scripts/icon_draw.py`, `references/custom-icons.md`, `scripts/tests/test_icon_draw.py`: draw a missing icon in the style of the deck's library. It uses these internals: `shape_boolean._shape_commands`, `_commands_to_pathops`, `_simplify_path`, `_pathops_to_svg_path`, and `embed_icons.extract_paths_from_icon` / `generate_icon_group`.
 - One pointer each in `SKILL.md`, `templates/icons/README.md`, `references/plan-core.md`, `references/executor-base.md`, `references/artifact-ownership.md`, `workflows/generate-pptx.md`, `workflows/profiles/quick-generate.md`, and the `[MISSING]` message of `scripts/icon_sync.py`.
+
+## Drawn explanations (plugin 2.2.0)
+
+Fork-only, re-apply after any upstream rebase:
+
+- `references/explain-by-drawing.md`: intent, render-and-look step, and default look for decks that explain how something works. It holds no page templates on purpose.
+- `examples/lambda-invocation/`: one deck made with it, kept to show range.
+- One pointer each in `references/plan-core.md` §4, `references/strategist.md` §d, `references/executor-base.md`, and `workflows/generate-pptx.md` Step 6. Tests in `scripts/tests/test_explain_by_drawing.py`.

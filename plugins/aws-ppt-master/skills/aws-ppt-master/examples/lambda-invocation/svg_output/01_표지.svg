@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" lang="ko-KR" data-pptx-page-role="cover" font-family="Amazon Ember, Noto Sans KR">
+  <rect id="background" data-pptx-role="background" width="1280" height="720" fill="#000000"/>
+  <image id="cover-scene" data-pptx-role="background" href="../images/scene_cover.jpg" x="207" y="0" width="1073" height="720" preserveAspectRatio="xMidYMid slice"/>
+  <g id="title" data-pptx-bounds="48 248 521.9 149">
+    <text x="48" y="300" font-size="60" fill="#FFFFFF" font-weight="700">AWS Lambda의<tspan x="48" dy="75">호출과 실행</tspan></text>
+  </g>
+  <g id="subtitle" data-pptx-bounds="48 407.2 457.8 76.2">
+    <text x="48" y="432" font-size="28" fill="#DADADA">event가 함수에 도착하는 방법과<tspan x="48" dy="40.6">실행 환경 안에서 일어나는 일</tspan></text>
+  </g>
+</svg>

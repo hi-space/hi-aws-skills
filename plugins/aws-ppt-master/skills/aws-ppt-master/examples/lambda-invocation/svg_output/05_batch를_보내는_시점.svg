@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" lang="ko-KR" data-pptx-page-role="content" font-family="Amazon Ember, Noto Sans KR">
+  <defs><marker id="tip-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#FF9900" /></marker></defs>
+  <rect id="background" data-pptx-role="background" width="1280" height="720" fill="#000000" />
+  <g id="eyebrow" data-pptx-bounds="48 34 368.9 26">
+    <text x="48" y="52" font-size="20" fill="#DADADA">Event source mapping | AWS 문서</text>
+  </g>
+  <g id="title" data-pptx-bounds="48 66.5 906.4 62">
+    <text x="48" y="110" font-size="50" fill="#FFFFFF" font-weight="700">Batch를 함수에 보내는 세 가지 시점</text>
+  </g>
+  <g id="subtitle" data-pptx-bounds="48 130.9 1000.8 33.2">
+    <text x="48" y="154" font-size="26" fill="#DADADA">시간, 메시지 수, 크기 가운데 하나가 먼저 한도에 도달하면 함수를 호출합니다.</text>
+  </g>
+  <g id="batch-1" data-pptx-bounds="46 246 340 170">
+    <rect x="60" y="380" width="24" height="24" fill="#D9D9D9" />
+    <rect x="92" y="380" width="24" height="24" fill="#D9D9D9" />
+    <rect x="124" y="380" width="24" height="24" fill="#D9D9D9" />
+    <rect x="156" y="380" width="24" height="24" fill="#D9D9D9" />
+    <path d="M48 248V414H384V248" fill="none" stroke="#FFFFFF" stroke-width="2" />
+  </g>
+  <g id="batch-1-exit" data-pptx-bounds="185.4 416 61.2 112.6">
+    <line x1="216" y1="422" x2="216" y2="458" stroke="#FF9900" stroke-width="3" marker-end="url(#tip-accent)" />
+    <use data-icon="aws/lambda" x="185.4" y="467.4" width="61.2" height="61.2" />
+  </g>
+  <g id="batch-1-text" data-pptx-bounds="48 556.9 298 63.1">
+    <text x="48" y="580" font-size="26" fill="#FF9900" font-weight="700">시간 도달</text>
+    <text x="48" y="612" font-size="20" fill="#C4C4C4">Batching window, 0~300초</text>
+  </g>
+  <g id="batch-2" data-pptx-bounds="446 246 340 170">
+    <rect x="460" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="492" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="524" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="556" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="588" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="620" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="652" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="684" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="716" y="380" width="24" height="24" fill="#FF9900" />
+    <rect x="748" y="380" width="24" height="24" fill="#FF9900" />
+    <path d="M448 248V414H784V248" fill="none" stroke="#FFFFFF" stroke-width="2" />
+  </g>
+  <g id="batch-2-exit" data-pptx-bounds="585.4 416 61.2 112.6">
+    <line x1="616" y1="422" x2="616" y2="458" stroke="#FF9900" stroke-width="3" marker-end="url(#tip-accent)" />
+    <use data-icon="aws/lambda" x="585.4" y="467.4" width="61.2" height="61.2" />
+  </g>
+  <g id="batch-2-text" data-pptx-bounds="448 556.9 278 63.1">
+    <text x="448" y="580" font-size="26" fill="#FF9900" font-weight="700">메시지 수 도달</text>
+    <text x="448" y="612" font-size="20" fill="#C4C4C4">Batch size, 이 그림은 10개</text>
+  </g>
+  <g id="batch-3" data-pptx-bounds="846 246 340 170">
+    <rect x="860" y="276" width="100" height="128" fill="#FF9900" />
+    <rect x="966" y="276" width="100" height="128" fill="#FF9900" />
+    <rect x="1072" y="276" width="100" height="128" fill="#FF9900" />
+    <path d="M848 248V414H1184V248" fill="none" stroke="#FFFFFF" stroke-width="2" />
+  </g>
+  <g id="batch-3-exit" data-pptx-bounds="985.4 416 61.2 112.6">
+    <line x1="1016" y1="422" x2="1016" y2="458" stroke="#FF9900" stroke-width="3" marker-end="url(#tip-accent)" />
+    <use data-icon="aws/lambda" x="985.4" y="467.4" width="61.2" height="61.2" />
+  </g>
+  <g id="batch-3-text" data-pptx-bounds="848 556.9 311.6 63.1">
+    <text x="848" y="580" font-size="26" fill="#FF9900" font-weight="700">크기 도달</text>
+    <text x="848" y="612" font-size="20" fill="#C4C4C4">Payload 6 MB, 변경할 수 없음</text>
+  </g>
+  <g id="clock" data-pptx-bounds="170 292 92 92" stroke="#FF9900" stroke-width="3">
+    <circle cx="216" cy="338" r="44" fill="#000000" />
+    <path d="M216 338V306" fill="none" />
+    <path d="M216 338L196 322" fill="none" />
+  </g>
+  <g id="count-label" data-pptx-bounds="549.7 323.2 138.7 35.6">
+    <text x="616" y="348" font-size="28" fill="#FF9900" font-weight="700" text-anchor="middle">10 / 10</text>
+  </g>
+  <g id="inflow" data-pptx-bounds="48 208 314.4 26">
+    <text x="48" y="226" font-size="20" fill="#DADADA">Amazon SQS에서 읽은 메시지</text>
+  </g>
+  <g id="source" data-pptx-bounds="48 666 1081.8 26" data-pptx-role="footer">
+    <text x="48" y="684" font-size="20" fill="#A6A6A6">Lambda 개발자 안내서, How Lambda processes records from stream and queue-based event sources</text>
+  </g>
+</svg>

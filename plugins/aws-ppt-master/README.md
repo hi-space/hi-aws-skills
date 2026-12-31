@@ -12,6 +12,7 @@ Markdown·문서·URL·주제에서 **네이티브로 편집 가능한 PPTX**(�
 | 스톡 이미지 검색·워터마크 제거 | 제외 |
 | QA | `scripts/pptx_qa_check.py`: 슬라이드 경계, 본문 15pt 하한, 이미지 비율, 커넥터, 한국어·영어 카피 보이스(em dash, 메타 라벨, 수동태, 은유, 평가어, 번역투, 단조 어미; 발표자 노트까지 검사) |
 | 아이콘 | `templates/icons/aws/` AWS 서비스 마크 304개 (AgentCore 변형 포함). 라이브러리에 없는 개념은 `scripts/icon_draw.py` 로 덱이 쓰는 라이브러리와 같은 스타일로 직접 그린다(AWS 마크와 회사 로고 제외, `references/custom-icons.md`) |
+| 그림으로 설명하는 덱 | 방법, 구조, 원리를 설명하는 덱이면 계획 단계에서 추천. 정해진 틀 없이 쪽마다 내용에 맞는 그림을 새로 그리고, 렌더링한 그림을 직접 보고 고친다(`references/explain-by-drawing.md`) |
 | 무결성 게이트·스폰서 자료 | 제거 (원저작자 고지는 LICENSE, THIRD_PARTY_LICENSES.md) |
 
 ## 설치
@@ -65,6 +66,14 @@ python3 skills/aws-ppt-master/scripts/image_gen.py "flat illustration of a robot
 
 트리거: "발표자료 만들어줘", "이 문서로 PPT 만들어", "AWS 기술 발표 10장", 또는 `/aws-ppt-master`.
 워크플로·라우팅·레퍼런스 문서는 원본 구조를 그대로 유지합니다. 시작점은 `skills/aws-ppt-master/SKILL.md` 입니다.
+
+### 그림으로 설명하는 덱
+
+"Aurora 스토리지가 어떻게 동작하는지 설명하는 발표 자료"처럼 원리를 설명하는 요청이면 따로 말하지 않아도 이 방식을 추천합니다. "그림으로 설명하는 덱으로 만들어줘"라고 직접 고를 수도 있습니다. 검은 바탕과 강조색 하나는 기본값일 뿐이므로 바탕색이나 브랜드를 지정하면 그것을 따릅니다. 제안서나 보고서 같은 덱의 기본 동작은 그대로입니다.
+
+[예제: AWS Lambda의 호출과 실행](skills/aws-ppt-master/examples/lambda-invocation/README.md) (8쪽, PPTX 포함)
+
+![예제 덱의 쪽 그림](skills/aws-ppt-master/examples/lambda-invocation/preview.png)
 
 ## English
 

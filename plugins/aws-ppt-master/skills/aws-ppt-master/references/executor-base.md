@@ -16,6 +16,8 @@ Load all **20 universal authoring references** in one batch before P01 (so every
 - `pptx_structure.mode: structured` → [`executor-structured.md`](./executor-structured.md) (+ [`pptx-structure-interface.md`](./pptx-structure-interface.md) in Quick)
 - Confirmed catalog leaves → the locked `modes/<id>.md`, `visual-styles/<id>.md` (a `custom` with `*_references` reads only those files; an unreferenced `custom` reads none; never reopen planning indexes), and any Chart/Table `family/key` detail file resolved via `executor-visualization.md`. [`shared-standards-core.md`](./shared-standards-core.md) owns the SVG physics boundary.
 
+**Drawn explanations**: when the plan follows [`explain-by-drawing.md`](./explain-by-drawing.md) (named in `visual_style_behavior`, or adopted in Quick), read it with the bundle. Where it differs from this file, it wins.
+
 **Core structure boundaries**:
 - **Shape-first authority**: every visible slide element lives in `svg_output/<page>.svg` (or is referenced by it); templates and `spec_lock.md` never inject hidden visuals at export. `svg_output/` → `svg_to_pptx.py` is the only native PPTX route (`svg_final/` is preview only).
 - **Flat PPTX mode** (`pptx_structure.mode: flat`, including Style-only / brand-only / free design): omit Master/Layout/layer/placeholder metadata; set one root `data-pptx-page-role` (`cover` / `toc` / `section` / `content` / `ending`); keep objects Slide-local; use `data-pptx-role` only on static page-frame objects.

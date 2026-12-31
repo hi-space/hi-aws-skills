@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" lang="ko-KR" data-pptx-page-role="content" font-family="Amazon Ember, Noto Sans KR">
+  <defs><marker id="tip-white" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#FFFFFF" /></marker><marker id="tip-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#FF9900" /></marker></defs>
+  <rect id="background" data-pptx-role="background" width="1280" height="720" fill="#000000" />
+  <image id="scene" data-pptx-role="background" href="../images/scene_wide.jpg" x="0" y="0" width="1280" height="720" preserveAspectRatio="xMidYMid slice" />
+  <g id="eyebrow" data-pptx-bounds="48 34 236.6 26">
+    <text x="48" y="52" font-size="20" fill="#DADADA">비동기 호출 | 구성 예시</text>
+  </g>
+  <g id="title" data-pptx-bounds="48 66.5 691.8 62">
+    <text x="48" y="110" font-size="50" fill="#FFFFFF" font-weight="700">상자 사진 한 장의 처리 경로</text>
+  </g>
+  <g id="subtitle" data-pptx-bounds="48 130.9 787.7 33.2">
+    <text x="48" y="154" font-size="26" fill="#DADADA">Amazon S3에 사진이 저장되면 Lambda 함수가 실행됩니다.</text>
+  </g>
+  <g id="camera-tag" data-pptx-bounds="221 250 351 75">
+    <circle cx="228" cy="318" r="5" fill="#FF9900" />
+    <path d="M228 318C298 318 500 292 566 292" fill="none" stroke="#FF9900" stroke-width="3" marker-end="url(#tip-accent)" />
+    <text x="470" y="268" font-size="20" fill="#FF9900" font-weight="700" text-anchor="middle">사진</text>
+  </g>
+  <g id="node-source" data-pptx-bounds="531 256 168 138">
+    <use data-icon="aws/s3" x="576" y="256" width="72" height="72" />
+    <text x="612" y="358" font-size="22" fill="#FFFFFF" font-weight="700" text-anchor="middle">Amazon S3</text>
+    <text x="612" y="386" font-size="20" fill="#C4C4C4" text-anchor="middle">원본 bucket</text>
+  </g>
+  <g id="edge-event" data-pptx-bounds="652 260 158 38">
+    <line x1="658" y1="292" x2="804" y2="292" stroke="#FF9900" stroke-width="3" marker-end="url(#tip-accent)" />
+    <text x="731" y="278" font-size="20" fill="#FF9900" font-weight="700" text-anchor="middle">event</text>
+  </g>
+  <g id="node-function" data-pptx-bounds="753.8 256 198.3 138">
+    <use data-icon="aws/lambda" x="814" y="256" width="72" height="72" />
+    <text x="850" y="358" font-size="22" fill="#FFFFFF" font-weight="700" text-anchor="middle">AWS Lambda</text>
+    <text x="850" y="386" font-size="20" fill="#C4C4C4" text-anchor="middle">사진 축소</text>
+  </g>
+  <g id="edge-result" data-pptx-bounds="890 228 144 172" fill="none" stroke="#FFFFFF" stroke-width="2">
+    <path d="M896 292C960 292 960 236 1026 236" marker-end="url(#tip-white)" />
+    <path d="M896 292C960 292 960 392 1026 392" marker-end="url(#tip-white)" />
+  </g>
+  <g id="node-result" data-pptx-bounds="1040 200 216 72">
+    <use data-icon="aws/s3" x="1040" y="200" width="72" height="72" />
+    <text x="1126" y="232" font-size="22" fill="#FFFFFF" font-weight="700">S3</text>
+    <text x="1126" y="260" font-size="20" fill="#C4C4C4">결과 bucket</text>
+  </g>
+  <g id="node-record" data-pptx-bounds="1040 356 230.8 72">
+    <use data-icon="aws/dynamodb" x="1040" y="356" width="72" height="72" />
+    <text x="1126" y="388" font-size="22" fill="#FFFFFF" font-weight="700">DynamoDB</text>
+    <text x="1126" y="416" font-size="20" fill="#C4C4C4">처리 기록</text>
+  </g>
+  <g id="hazard" data-pptx-bounds="606 156 674 402">
+    <path d="M1076 196V184H612V244" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#tip-white)" />
+    <text x="844" y="174" font-size="20" fill="#FFFFFF" font-weight="700" text-anchor="middle">피해야 할 경로</text>
+    <text x="1232" y="520" font-size="22" fill="#FFFFFF" font-weight="700" text-anchor="end">결과를 원본 bucket에 저장하면 함수가 자신을 반복 호출</text>
+    <text x="1232" y="550" font-size="20" fill="#DADADA" text-anchor="end">두 bucket을 분리하거나 trigger를 원본 prefix로 제한</text>
+  </g>
+  <g id="source" data-pptx-bounds="48 666 859.3 26" data-pptx-role="footer">
+    <text x="48" y="684" font-size="20" fill="#A6A6A6">Lambda 개발자 안내서, Process Amazon S3 event notifications. 장면은 3D 렌더링</text>
+  </g>
+</svg>
