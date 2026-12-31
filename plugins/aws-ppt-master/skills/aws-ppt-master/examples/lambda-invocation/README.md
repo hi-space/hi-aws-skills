@@ -15,6 +15,8 @@ Eight pages made with [`explain-by-drawing.md`](../../references/explain-by-draw
 | 7 | SnapStart moves Init before the first call and copies its result, including IDs | The coloured bars leave the right side, and the same ID appears on every copy |
 | 8 | Eight times the memory cost about the same here | Width is memory, height is duration, so area is cost and the areas can be compared |
 
+The audience is developers who will configure these functions, so parameter names, ranges, defaults, and conditions stand beside the part they control.
+
 Facts: AWS Lambda Developer Guide, read 2026-12-31. Page 8: AWS Compute Blog, *Operating Lambda: Performance optimization, Part 2* (2021-05-04). The scene images were rendered for this example from simple 3D shapes and carry the plugin's MIT license. Icons: Tabler (MIT) and AWS Architecture Icons.
 
 `lambda-invocation.pptx` is the export. `svg_output/`, `notes/total.md` and `spec_lock.md` are its sources.

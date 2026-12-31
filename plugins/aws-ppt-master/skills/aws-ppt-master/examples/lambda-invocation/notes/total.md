@@ -6,7 +6,7 @@ AWS Lambda에서 event가 함수에 도착하는 방법과, 함수를 실행하�
 
 # 02_호출_방식_세_가지
 
-동기 호출에서는 호출한 쪽이 함수의 응답을 기다립니다. 비동기 호출에서는 Lambda가 event를 자기 queue에 넣고 바로 응답합니다. Event source mapping에서는 방향이 반대입니다. Lambda가 Amazon SQS나 Amazon Kinesis를 읽고, 모은 record를 함수에 보냅니다. 주황색을 보면 Lambda가 어디까지 맡는지 알 수 있습니다.
+동기 호출에서는 호출한 쪽이 함수의 응답을 기다립니다. 비동기 호출에서는 Lambda가 event를 자기 queue에 넣고 바로 응답합니다. Event source mapping에서는 방향이 반대입니다. Lambda가 Amazon SQS나 Amazon Kinesis를 읽고, 모은 record를 함수에 보냅니다. 주황색을 보면 Lambda가 어디까지 맡는지 알 수 있습니다. Invoke API에서는 InvocationType으로 앞의 두 방식을 고르고, 요청 크기의 한도도 6 MB와 1 MB로 다릅니다.
 
 ---
 
@@ -18,13 +18,13 @@ AWS Lambda에서 event가 함수에 도착하는 방법과, 함수를 실행하�
 
 # 04_비동기_호출의_재시도
 
-가로 방향은 시간이고 간격은 실제 비율입니다. 첫 실행에서 오류가 나면 Lambda는 1분 뒤에 다시 실행하고, 또 오류가 나면 2분 뒤에 한 번 더 실행합니다. 그동안 event는 Lambda의 queue에 있고 호출한 쪽은 이미 202 응답을 받고 끝났습니다. 세 번 모두 실패한 event는 on-failure destination이나 dead-letter queue를 설정해야 남습니다. 동시 실행이 부족한 경우와 시스템 오류는 규칙이 다르며, 기본값으로 최대 6시간 동안 다시 시도합니다.
+가로 방향은 시간이고 간격은 실제 비율입니다. 첫 실행에서 오류가 나면 Lambda는 1분 뒤에 다시 실행하고, 또 오류가 나면 2분 뒤에 한 번 더 실행합니다. 그동안 event는 Lambda의 queue에 있고 호출한 쪽은 이미 202 응답을 받고 끝났습니다. 재시도 횟수는 MaximumRetryAttempts로 0에서 2까지, 보관 시간은 MaximumEventAgeInSeconds로 최대 6시간까지 정합니다. 세 번 모두 실패한 event는 on-failure destination이나 dead-letter queue를 설정해야 남습니다. 동시 실행이 부족해서 나는 429와 500번대 오류는 규칙이 다릅니다. 이때는 1초에서 시작해 최대 5분까지 간격을 늘리며, 기본값으로 최대 6시간 동안 다시 시도합니다.
 
 ---
 
 # 05_batch를_보내는_시점
 
-왼쪽은 메시지가 네 개뿐이지만 batching window가 끝나서 보냅니다. 가운데는 메시지 열 개가 모여서 보냅니다. 오른쪽은 세 개뿐이지만 합계가 6 MB에 도달해서 보냅니다. Amazon SQS, Amazon Kinesis, Amazon DynamoDB는 batching window의 기본값이 0초라서, 설정하지 않으면 메시지가 있을 때 바로 보냅니다.
+왼쪽은 메시지가 네 개뿐이지만 batching window가 끝나서 보냅니다. 가운데는 메시지 열 개가 모여서 보냅니다. 오른쪽은 세 개뿐이지만 합계가 6 MB에 도달해서 보냅니다. Amazon SQS, Amazon Kinesis, Amazon DynamoDB는 batching window의 기본값이 0초라서, 설정하지 않으면 메시지가 있을 때 바로 보냅니다. SQS standard queue의 BatchSize는 기본값이 10이고 최대 10,000이며, 10보다 크게 정하려면 batching window도 1초 이상으로 정해야 합니다.
 
 ---
 
@@ -36,10 +36,10 @@ AWS Lambda에서 event가 함수에 도착하는 방법과, 함수를 실행하�
 
 # 07_snapstart
 
-위쪽에서는 환경 네 개가 각자 Init을 실행하고 그 뒤에 요청을 처리합니다. 아래쪽에서는 version을 publish할 때 Init을 한 번 실행하고 memory와 disk의 상태를 snapshot으로 저장합니다. 새 환경은 그 snapshot에서 시작하므로 호출이 들어온 뒤의 주황색 막대가 없습니다. 대신 Init에서 만든 ID가 모든 환경에 똑같이 복사됩니다. 고유 ID와 난수는 Init이 끝난 뒤에 만듭니다.
+위쪽에서는 환경 네 개가 각자 Init을 실행하고 그 뒤에 요청을 처리합니다. 아래쪽에서는 version을 publish할 때 Init을 한 번 실행하고 memory와 disk의 상태를 snapshot으로 저장합니다. 새 환경은 그 snapshot에서 시작하므로 호출이 들어온 뒤의 주황색 막대가 없습니다. 대신 Init에서 만든 ID가 모든 환경에 똑같이 복사됩니다. 고유 ID와 난수는 Python이면 register_after_restore로 등록한 함수나 handler 안에서 만듭니다. SnapStart는 ApplyOn을 PublishedVersions로 정하고 version을 publish해야 Lambda가 적용합니다.
 
 ---
 
 # 08_memory와_비용
 
-가로는 memory, 세로는 실행 시간이고 면적이 비용입니다. AWS Compute Blog가 2021년 5월에 공개한 측정값이며, prime number를 계산하는 함수를 1,000회 호출한 평균입니다. 128 MB에서는 11.722초, 1,024 MB에서는 1.465초가 걸렸고 비용은 각각 0.024628달러와 0.024638달러입니다. CPU를 많이 쓰는 함수라서 나온 결과이므로, 자기 함수는 여러 memory 크기에서 직접 측정해야 합니다.
+가로는 memory, 세로는 실행 시간이고 면적이 비용입니다. AWS Compute Blog가 2021년 5월에 공개한 측정값이며, prime number를 계산하는 함수를 1,000회 호출한 평균입니다. 128 MB에서는 11.722초, 1,024 MB에서는 1.465초가 걸렸고 비용은 각각 0.024628달러와 0.024638달러입니다. 한 번 호출할 때의 사용량으로 보면 둘 다 1.47 GB-초입니다. CPU를 많이 쓰는 함수라서 나온 결과이므로, 자기 함수는 여러 memory 크기에서 직접 측정해야 합니다.

@@ -4,9 +4,13 @@ For decks, or runs of pages, whose job is to make someone understand how somethi
 
 This file gives intent and a way of checking, never layouts. Each point carries its reason; when the reason does not hold for your page, do something else.
 
+## Keep the technical level
+
+A drawing changes how something is explained, never how much of it. The brief sets the audience's level; a picture is no reason to lower it. For engineers, what they need to build the thing or choose between options belongs on the page, inside the drawing: real component names, what goes in and out, timing, conditions, the rule or formula, a few lines of code, the setting with its default. Put each where it acts, because a value beside the part it controls explains both, while the same value in a separate table explains neither. When it does not fit, use another page instead of leaving it out. When the page count is fixed, give up an opening that only restates the title, or a second drawing of the same point, before giving up content.
+
 ## Across the pages
 
-Plan the pages as one explanation. Someone new to the topic needs to see the basic step before the whole that is built from it, and the problem before the part that solves it. A deck that opens on the finished structure shows what exists and leaves out why. If a rule everything depends on appears only in a subtitle or in the notes, it has not been drawn yet.
+Plan the pages as one explanation. Someone in this audience who has not met the topic needs to see the basic step before the whole that is built from it, and the problem before the part that solves it. A deck that opens on the finished structure shows what exists and leaves out why. If a rule everything depends on appears only in a subtitle or in the notes, it has not been drawn yet.
 
 ## Before drawing a page
 
@@ -29,7 +33,7 @@ Coordinates do not show you what the audience sees, so render and look. With the
 python3 ${SKILL_DIR}/scripts/visual_review.py <project_path>   # PNGs in <project_path>/.preview/
 ```
 
-Look at the image as someone new to the topic. Say in one sentence what the drawing shows. If that is not your first answer, if two cases have to be untangled from one picture, if it only works after reading the labels, or if a part could go without loss, redraw. When the idea is the problem, change the idea; moving elements will not fix it. At the end, look at all pages side by side: pages that explain different things but look alike were probably drawn from habit.
+Look at the image as someone in this audience who has not met the topic. Say in one sentence what the drawing shows. If that is not your first answer, if two cases have to be untangled from one picture, if it only works after reading the labels, or if a part serves neither the explanation nor the work people will do with it, redraw. Then ask what they would still have to look up before using this, and whether the page should have told them. When the idea is the problem, change the idea; moving elements will not fix it. At the end, look at all pages side by side: pages that explain different things but look alike were probably drawn from habit.
 
 ## What stays fixed
 

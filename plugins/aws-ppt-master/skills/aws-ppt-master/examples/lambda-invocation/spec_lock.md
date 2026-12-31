@@ -31,11 +31,13 @@
 - font_family: Amazon Ember, Noto Sans KR
 - title_family: Amazon Ember, Noto Sans KR
 - body_family: Amazon Ember, Noto Sans KR
+- code_family: Amazon Ember Mono, Noto Sans KR
 - cover: 60
 - title: 50
 - subtitle: 26
 - label: 22
 - body: 20
+- code: 20
 
 ## icons
 - library: tabler-outline
