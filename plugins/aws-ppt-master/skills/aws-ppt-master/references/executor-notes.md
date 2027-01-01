@@ -8,7 +8,7 @@ Late-stage authority (loaded in the Executor bundle; apply after the final quali
 
 ## 1. Complete Speaker-notes Document
 
-Write the whole deck to `notes/total.md` in one batch: `# <number>_<page_title>` per page (`# Slide <number>` valid for pre-roster scripts), separated by `---`. The exporter embeds the body verbatim as speaker notes, so write pure spoken prose only (no bullets, stage tags, labels, or duration lines). The prose follows [`copy-voice.md`](./copy-voice.md): notes are checked by `pptx_qa_check.py` with the same rules as slide text. Keep one language unless bilingual is confirmed (then keep identical order with a blank line).
+Write the whole deck to `notes/total.md` in one batch: `# <number>_<page_title>` per page (`# Slide <number>` valid for pre-roster scripts), separated by `---`. The exporter embeds the body verbatim as speaker notes, so write pure spoken prose only (no bullets, stage tags, labels, or duration lines); the one exception is the reference block (§4) below it. The prose follows [`copy-voice.md`](./copy-voice.md): notes are checked by `pptx_qa_check.py` with the same rules as slide text. Keep one language unless bilingual is confirmed (then keep identical order with a blank line).
 
 **Pre-SVG script branch**: if `notes/total.md` already exists from a supplied final/literal script, validate instead of regenerating. Preserve every word/segment of a final/literal script; agent-authored Quick notes may be repaired only for final-SVG mismatches.
 
@@ -22,7 +22,7 @@ Internally inventory each slide's title/subtitle and every information-bearing d
 - Text blocks / comparisons / processes: retain every distinct fact and link; weave short items causally or comparatively.
 - Charts / tables / KPIs: speak the takeaway, decisive numbers/trend, comparison basis, implication, and material uncertainty — not every cell or tick.
 - Quotes / semantic visuals: keep the key clause and attribution; explain visuals only from SVG + plan/sources, never guessed from pixels.
-- Omit static framing (backgrounds, decoration, chrome, page numbers, Master/Layout atoms); mention footers/sources only when attribution or uncertainty changes the argument.
+- Omit static framing (backgrounds, decoration, chrome, page numbers, Master/Layout atoms); say a source aloud only when attribution or uncertainty changes the argument; otherwise it belongs in the reference block (§4).
 
 Flow in intended speaking order (claim → evidence/mechanism → implication/bridge), never vocalizing IDs, coordinates, colors, icons, or "this card shows".
 
@@ -35,3 +35,18 @@ Flow in intended speaking order (claim → evidence/mechanism → implication/br
 | `presentation` | Carry reasoning, context, and detail intentionally kept off sparse slides |
 
 Put transitions naturally in the opening sentence. Return to Default Step 7.1 or `quick-generate.md` §4 to split and verify coverage.
+
+## 4. Reference Block
+
+Sources and production notes that [`plan-core.md`](./plan-core.md) §3 keeps off the slide go here, at the end of that page's notes: a blank line, the marker line, then one item per line with each URL in full on its own line.
+
+```markdown
+첫 실행에서 오류가 나면 Lambda는 1분 뒤에 다시 실행합니다.
+
+[참고: 읽지 않음]
+AWS Lambda Developer Guide, How Lambda handles errors and retries with asynchronous invocation, 2026-12-31 확인
+https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html
+그림에서 실행 시간은 생략했습니다.
+```
+
+Write `[참고: 읽지 않음]` in Korean notes and `[Reference: not spoken]` in every other language, exactly. The marker tells a presenter, a recording, or a voice generator where the script ends, and `pptx_qa_check.py` stops applying the prose rules there, because a source title is quoted as published. Nothing the audience has to hear goes below it. A final/literal script stays verbatim; add the block after it. A page with nothing to record has no block.

@@ -230,6 +230,18 @@ class KoreanProseTests(unittest.TestCase):
         self.assertNotIn("critical", _levels(issues))
         self.assertIn("dash", msgs)
 
+    def test_reference_block_in_notes_is_not_prose(self):
+        # A source title is quoted as published, dash included.
+        def check(*notes):
+            slide = _Slide(_Shape(_TextFrame(_Para(_Run("전환 결과")))), notes=list(notes))
+            return _messages(pqa.check_ai_copy(_Prs(slide)))
+
+        block = ["Operating Lambda \u2013 Part 2, 혁신적 사례", "https://example.com/a"]
+        for marker in ("[참고: 읽지 않음]", "[Reference: not spoken]"):
+            self.assertEqual(check("플랫폼팀이 배치를 옮겼습니다.", marker, *block), "", marker)
+        # The script above the marker is still checked.
+        self.assertIn("(notes)", check("혁신적인 방식입니다.", "[참고: 읽지 않음]", *block))
+
     def test_clean_notes_pass(self):
         slide = _Slide(_Shape(_TextFrame(_Para(_Run("실행 시간: 6시간 → 48분")))),
                        notes=["플랫폼팀이 정산 배치를 Step Functions로 옮겼습니다. 3개월 동안 수동 재실행은 0회였습니다."])

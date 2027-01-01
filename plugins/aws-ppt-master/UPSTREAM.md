@@ -62,3 +62,11 @@ Fork-only, re-apply after any upstream rebase:
 - `references/explain-by-drawing.md`: intent, render-and-look step, and default look for decks that explain how something works. It holds no page templates on purpose.
 - `examples/lambda-invocation/`: one deck made with it, kept to show range.
 - One pointer each in `references/plan-core.md` §4, `references/strategist.md` §d, `references/executor-base.md`, and `workflows/generate-pptx.md` Step 6. Tests in `scripts/tests/test_explain_by_drawing.py`.
+
+## Sources in the speaker notes (plugin 2.3.0)
+
+Fork-only, re-apply after any upstream rebase:
+
+- A presented deck keeps sources and production notes in the speaker notes, not in a line at the bottom of the slide. The rule and its exceptions are in `references/plan-core.md` §3; the `[참고: 읽지 않음]` / `[Reference: not spoken]` block is in `references/executor-notes.md` §4. Adjusted to match: `executor-base.md` §2.1, `executor-chart.md`, `artifact-ownership.md`, `native-hyperlinks.md`, `image-base.md` §4, `modes/pyramid.md`, `visual-styles/data-journalism.md`, `workflows/edit-native-pptx.md`, `workflows/profiles/quick-generate.md` (turns notes on when there are sources), `workflows/stages/topic-research.md`.
+- `scripts/pptx_qa_check.py` `_notes_lines`: stops at that marker. Test in `tests/test_pptx_qa_copy.py`.
+- `references/explain-by-drawing.md`: "Telling the parts apart".

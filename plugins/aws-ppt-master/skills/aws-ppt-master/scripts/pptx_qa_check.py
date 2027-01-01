@@ -67,7 +67,8 @@ Checks:
                     (~에 있어, ~를 가능하게 합니다, ~라고 볼 수 있습니다),
                     and four or more lines on one slide all ending in ~니다.
                   * the same prose rules, plus dashes and the contrastive
-                    reflex, in speaker notes. Notes never fail the build.
+                    reflex, in speaker notes. Notes never fail the build, and
+                    lines below the "[참고: 읽지 않음]" marker are skipped.
 
                 The tricolon reflex and English buzzwords are NOT
                 machine-checked. They live in the copy-voice recipe and the
@@ -947,8 +948,17 @@ def _prose_findings(idx, lines, where):
     return out
 
 
+# The line that ends the script and opens the reference block
+# (references/executor-notes.md section 4).
+_NOTES_REFERENCE_MARKER = re.compile(r"^\[(참고|Reference)\s*:")
+
+
 def _notes_lines(slide):
-    """Speaker-notes paragraphs as strings, or [] when the slide has none."""
+    """Spoken speaker-notes paragraphs, or [] when the slide has none.
+
+    Stops at the reference block: it quotes source titles and URLs as
+    published, so the prose rules do not apply to it.
+    """
     if not getattr(slide, "has_notes_slide", False):
         return []
     tf = getattr(slide.notes_slide, "notes_text_frame", None)
@@ -957,6 +967,8 @@ def _notes_lines(slide):
     lines = []
     for para in tf.paragraphs:
         line = "".join(r.text for r in para.runs).strip()
+        if _NOTES_REFERENCE_MARKER.match(line):
+            break
         if line:
             lines.append(line)
     return lines

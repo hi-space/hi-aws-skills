@@ -38,7 +38,7 @@ SCQA opening, pyramid body:
 - Title (the conclusion) → concise takeaway → supporting evidence beneath.
 - Each body page centers on a decision-relevant question and states a clear conclusion; supporting subquestions may share the page when their relationship matters.
 - Decomposition pages (driver tree / MECE breakdown / 2×2 matrix) carry the analytical load.
-- Source attribution on every data page.
+- A source for every data page, in the speaker notes when the deck is presented and on the page when it is read alone ([`plan-core.md`](../plan-core.md) §3).
 
 > Page structure is a tendency, not a coordinate template. Compose qualitative card/tree/KPI/2×2 topology at runtime through [`executor-structure.md`](../executor-structure.md); value-driven charts and cell grids may use their catalogs. This mode decides *what argument each page makes*, not pixel positions.
 
@@ -56,5 +56,6 @@ Conclusion-driven: open each page's notes with the takeaway, then support it wit
 Title:    "Retention, not acquisition, now drives growth"   ← the conclusion
 Takeaway: one line — "CAC up 40% YoY, yet repurchase lifted 60% of revenue growth"
 Body:     supporting arguments with contextualized data
-Footer:   Source: … | page #
+Notes:    the takeaway in prose, then the reference block with the source
+Footer:   page # (plus the source when the deck is read without a presenter)
 ```

@@ -15,7 +15,7 @@ description: One-pass Generate profile for agent-decided preparation, direct SVG
 ## 1. Profile Boundary
 
 - **Authority & memory**: honor all explicit user constraints; decide everything else directly without pausing (pause only on user interruption or an unresolved hard prerequisite). Decisions live in active context only — no root `design_spec.md`, `spec_lock.md`, or `confirm_ui/` artifacts (losing context restarts a clean Quick run). Artifact roles still follow [`artifact-ownership.md`](../../references/artifact-ownership.md).
-- **Optional production defaults** (override freely when useful without asking): Speaker Notes and Custom Animations start OFF.
+- **Optional production defaults** (override freely when useful without asking): Speaker Notes and Custom Animations start OFF. A presented deck with sources or production notes turns Speaker Notes ON, because they belong there and not on the slide (`plan-core.md` §3).
 - **Pre-P01 motion discovery**: evaluate once before P01:
   - Adjacent beats sharing one mental map with a legible delta → author compatible Morph endpoints with recorded partner IDs; enable Custom Animations and load [`animations.md`](../../references/animations.md) before SVG when continuity clarifies orientation.
   - Page-/object-specific entry, emphasis, movement, or exit clarifies the message → load `animations.md` before SVG and run [`customize-animations`](../stages/customize-animations.md) after final checker.

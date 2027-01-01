@@ -2,7 +2,7 @@
   <defs><marker id="tip-white" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#FFFFFF" /></marker><marker id="tip-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#FF9900" /></marker><marker id="tip-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#6E6E6E" /></marker></defs>
   <rect id="background" data-pptx-role="background" width="1280" height="720" fill="#000000" />
   <g id="eyebrow" data-pptx-bounds="48 34 243.8 26">
-    <text x="48" y="52" font-size="20" fill="#DADADA">비동기 호출 | AWS 문서</text>
+    <text x="48" y="52" font-size="20" fill="#DADADA">비동기 호출</text>
   </g>
   <g id="title" data-pptx-bounds="48 66.5 904.3 62">
     <text x="48" y="110" font-size="50" fill="#FFFFFF" font-weight="700">한 event를 세 번까지 실행하는 과정</text>
@@ -15,7 +15,7 @@
     <text x="48" y="314" font-size="20" fill="#C4C4C4">event를 보관</text>
     <line x1="260" y1="292" x2="935" y2="292" stroke="#FF9900" stroke-width="14" />
   </g>
-  <g id="caller" data-pptx-bounds="254 208 440.6 76">
+  <g id="caller" data-pptx-bounds="254 208 446 76">
     <path d="M260 214V276" fill="none" stroke="#FFFFFF" stroke-width="2" marker-end="url(#tip-white)" />
     <text x="274" y="226" font-size="20" fill="#FFFFFF" font-weight="700">event 도착, 호출한 쪽은 202를 받고 끝남</text>
   </g>
@@ -59,22 +59,22 @@
     <text x="402.5" y="490" font-size="20" fill="#DADADA" text-anchor="middle">1분 대기</text>
     <text x="710" y="490" font-size="20" fill="#DADADA" text-anchor="middle">2분 대기</text>
   </g>
-  <g id="destination" data-pptx-bounds="935 254 345 142">
+  <g id="destination" data-pptx-bounds="935 189 297 141">
     <path d="M935 292H1116" fill="none" stroke="#FFFFFF" stroke-width="3" marker-end="url(#tip-white)" />
     <circle cx="1160" cy="292" r="36" fill="#000000" stroke="#FFFFFF" stroke-width="2" />
     <use data-icon="tabler-outline/inbox" x="1139.8" y="271.8" width="40.3" height="40.3" fill="#FFFFFF" stroke-width="1.5" />
-    <text x="1232" y="360" font-size="22" fill="#FFFFFF" font-weight="700" text-anchor="end">On-failure destination</text>
-    <text x="1232" y="388" font-size="20" fill="#C4C4C4" text-anchor="end">설정하지 않으면 event 삭제</text>
+    <text x="1232" y="208" font-size="22" fill="#FFFFFF" font-weight="700" text-anchor="end">On-failure destination</text>
+    <text x="1232" y="236" font-size="20" fill="#C4C4C4" text-anchor="end">설정하지 않으면 event 삭제</text>
   </g>
-  <g id="settings" data-pptx-bounds="48 586 1159.2 56" font-size="20">
-    <text x="48" y="604" fill="#FFFFFF" font-family="Amazon Ember Mono, Noto Sans KR" xml:space="preserve">MaximumRetryAttempts</text>
-    <text x="48" y="634" fill="#C4C4C4">오류 재시도 횟수. 0~2, 기본값 2</text>
-    <text x="420" y="604" fill="#FFFFFF" font-family="Amazon Ember Mono, Noto Sans KR" xml:space="preserve">MaximumEventAgeInSeconds</text>
-    <text x="420" y="634" fill="#C4C4C4">event 보관 한도. 60~21,600초, 기본값 6시간</text>
-    <text x="886" y="604" fill="#FFFFFF" font-weight="700">같은 event가 여러 번 도착 가능</text>
-    <text x="886" y="634" fill="#C4C4C4">함수에서 중복 처리를 막아야 함</text>
+  <g id="settings" data-pptx-bounds="48 626 1159.2 56" font-size="20">
+    <text x="48" y="644" fill="#FFFFFF" font-family="Amazon Ember Mono, Noto Sans KR" xml:space="preserve">MaximumRetryAttempts</text>
+    <text x="48" y="674" fill="#C4C4C4">오류 재시도 횟수. 0~2, 기본값 2</text>
+    <text x="420" y="644" fill="#FFFFFF" font-family="Amazon Ember Mono, Noto Sans KR" xml:space="preserve">MaximumEventAgeInSeconds</text>
+    <text x="420" y="674" fill="#C4C4C4">event 보관 한도. 60~21,600초, 기본값 6시간</text>
+    <text x="886" y="644" fill="#FFFFFF" font-weight="700">같은 event가 여러 번 도착 가능</text>
+    <text x="886" y="674" fill="#C4C4C4">함수에서 중복 처리를 막아야 함</text>
   </g>
-  <g id="source" data-pptx-bounds="48 666 1069 26" data-pptx-role="footer">
-    <text x="48" y="684" font-size="20" fill="#A6A6A6">Lambda 개발자 안내서, How Lambda handles errors and retries. 기본값이며 실행 시간은 생략하고 표시</text>
+  <g id="divider" data-pptx-bounds="48 593 1184 4" stroke="#3A3A3A" stroke-width="1.5">
+    <line x1="48" y1="595" x2="1232" y2="595"/>
   </g>
 </svg>

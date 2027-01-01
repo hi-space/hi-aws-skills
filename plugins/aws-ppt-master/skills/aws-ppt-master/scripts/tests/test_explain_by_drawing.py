@@ -23,6 +23,18 @@ class ExplainByDrawingTests(unittest.TestCase):
             for target in re.findall(r"\]\(([^)#]+)\)", doc.read_text(encoding="utf-8")):
                 self.assertTrue((doc.parent / target).exists(), f"{doc.name}: {target}")
 
+    def test_example_keeps_sources_in_the_notes(self):
+        from pptx import Presentation
+
+        for page in sorted((EXAMPLE / "svg_output").glob("*.svg")):
+            self.assertNotIn('id="source"', page.read_text(encoding="utf-8"), page.name)
+        slides = Presentation(str(EXAMPLE / "lambda-invocation.pptx")).slides
+        for number, slide in enumerate(slides, 1):
+            notes = slide.notes_slide.notes_text_frame.text
+            self.assertIn("[참고: 읽지 않음]", notes, number)
+            if number > 1:  # the cover has no outside facts
+                self.assertIn("https://", notes.split("[참고: 읽지 않음]")[1], number)
+
     def test_example_project_validates(self):
         run = subprocess.run(
             [sys.executable, str(SKILL / "scripts" / "project_manager.py"), "validate", str(EXAMPLE)],
